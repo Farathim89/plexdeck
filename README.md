@@ -60,7 +60,12 @@ DTS / TrueHD, styled subtitles — without the server converting anything. In bo
 - match the screen's refresh rate to the video
 - Skip Intro / Credits (optionally automatic after a delay you choose), Up Next (with
   specials where they aired, like Plex), chapters, audio & subtitle tracks, playback speed, audio / subtitle sync
-- subtitle size, colour, position and background; preferred audio & subtitle languages
+- subtitle size, colour, position and background; preferred audio & subtitle languages;
+  **search for subtitles** through your server (OpenSubtitles), like Plex
+- **Play Version** for titles in more than one version (4K and 1080p…), also from PC mode
+- **Play Next / Add to Queue** and **Shuffle** for shows and seasons
+- **Watch Together**: while you're in a room, videos stay in Plex's own player (it keeps
+  everyone in step); TV mode opens the title in PC mode for it
 - **mini player** (PC mode): keep watching in a corner of the window while you browse —
   drag it to another corner, three sizes, double-click for full size
 - shows up in Windows' media overlay; the keyboard's media keys (play/pause, next,

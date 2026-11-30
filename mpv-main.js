@@ -9,7 +9,7 @@
 // same as the built-in player. We talk to mpv over its JSON control pipe.
 // ===========================================================================
 
-const { BrowserWindow, ipcMain, app, screen } = require("electron");
+const { BrowserWindow, ipcMain, app, screen, session } = require("electron");
 const { spawn } = require("child_process");
 const net = require("net");
 const path = require("path");
@@ -450,6 +450,7 @@ function open(item) {
   // What to play goes along in the address, so the controls have it as soon as they're ready.
   osd.loadFile(path.join(__dirname, "tv.html"), { query: {
     osd: "1", key: String(item.key || ""), resume: item.resume ? "1" : "0", at: item.at != null ? String(item.at) : "", pc: origin === "pc" ? "1" : "0",
+    media: /^\d+$/.test(String(item.media || "")) ? String(item.media) : "",   // a version (Play Version)
   } });
   osd.webContents.once("did-finish-load", () => { osd.show(); osd.focus(); });
   setTimeout(() => connectPipe(), 200);
@@ -580,9 +581,19 @@ function init(deps) {
     if (e.sender !== d.plexContents() || !item || !/^\d+$/.test(String(item.key))) return;
     if (d.config().pcPlayerEngine === "plex" || !available()) return;
     origin = "pc";
-    open({ key: String(item.key), at: Math.max(0, Number(item.at) || 0) });
+    open({ key: String(item.key), at: Math.max(0, Number(item.at) || 0), media: item.media });
   });
-  ipcMain.handle("native:pc-enabled", (e) => e.sender === d.plexContents() && d.config().pcPlayerEngine !== "plex" && available());
+  // Watch Together (Plex Web's, PC mode): Plex's own player keeps the room in step with your
+  // friends' players; mpv can't. So while you're in a room, videos stay in Plex's player. A room
+  // counts from making or opening one (together.plex.tv/rooms…) until it's closed, at most 4 hours.
+  session.defaultSession.webRequest.onCompleted({ urls: ["https://together.plex.tv/*"] }, (det) => {
+    if (det.statusCode >= 400 || !d.plexContents() || det.webContentsId !== d.plexContents().id) return;
+    let room = false;
+    try { room = /\/rooms\/[^/]+/.test(new URL(det.url).pathname); } catch {}
+    if (room && det.method === "DELETE") { if (togetherAt) plog("watch together: room closed"); togetherAt = 0; }
+    else if (room || det.method === "POST") { if (!inRoom()) plog("watch together: in a room — videos stay in Plex's player"); togetherAt = Date.now(); }
+  });
+  ipcMain.handle("native:pc-enabled", (e) => e.sender === d.plexContents() && d.config().pcPlayerEngine !== "plex" && available() && !inRoom());
   // Commands from our controls, passed to mpv as they are (only these ones).
   const ALLOWED = new Set(["loadfile", "set_property", "get_property", "seek", "sub-add", "cycle", "stop", "playlist-clear"]);
   ipcMain.handle("native:cmd", async (e, command) => {
@@ -638,6 +649,9 @@ function init(deps) {
     if (restoring && !quitWait) { quitWait = true; e.preventDefault(); restoring.finally(() => app.quit()); }
   });
 }
+
+let togetherAt = 0;   // Watch Together: when PlexDeck last saw you in a room (see init)
+const inRoom = () => !!togetherAt && Date.now() - togetherAt < 4 * 3600000;
 
 // The tray menu: what's playing, and play/pause / back / forward.
 function state() { return { active: true, playing: !now.paused, title: now.title, artist: "" }; }

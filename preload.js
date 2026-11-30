@@ -316,7 +316,7 @@ function plexExtras() {
       const at = (v && v.currentTime > 1 ? v.currentTime : found.offset / 1000) || 0;
       if (v) v.pause();
       handedOver = true;   // once per playback
-      ipcRenderer.send("native:play-from-pc", { key: found.key, at });
+      ipcRenderer.send("native:play-from-pc", { key: found.key, at, media: found.media || null });
       // Close Plex's player: show its controls, press Close; again until it's gone.
       for (let i = 0; i < 10 && inPlayerNow(); i++) {
         wakeControls();

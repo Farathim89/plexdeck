@@ -1328,17 +1328,36 @@ function openItem(it) {
   // Anything else opens in PC mode.
   desktop.tvOpenPc(`#!/server/${S.machineId}/details?key=${encodeURIComponent(`/library/metadata/${it.key}`)}`);
 }
-async function playItem(it, resume) {
+// media: a version's id (Play Version), else the first one, like Plex
+async function playItem(it, resume, media = null, keepQueue = false) {
+  if (!keepQueue) PlayQueue.endShuffle();
   Music.pauseForVideo();
   stopTheme();
   // The native player (mpv) plays everything straight from the server; the built-in one is the fallback.
-  if (lastPrefs.playerEngine !== "builtin" && await desktop.nativeAvailable()) { nativePlaying = true; desktop.nativePlay({ key: it.key, resume: !!resume }); return; }
-  Player.open(it, { resume: !!resume });
+  if (lastPrefs.playerEngine !== "builtin" && await desktop.nativeAvailable()) { nativePlaying = true; desktop.nativePlay({ key: it.key, resume: !!resume, media }); return; }
+  Player.open(it, { resume: !!resume, media });
 }
-desktop.onNativeFailed((it) => { nativePlaying = false; if (it && it.key) Player.open(it, { resume: !!it.resume }); });
+desktop.onNativeFailed((it) => { nativePlaying = false; if (it && it.key) Player.open(it, { resume: !!it.resume, media: it.media || null }); });
 async function setWatched(it, on) {
-  await api(on ? "/:/scrobble" : "/:/unscrobble", { key: it.key, identifier: "com.plexapp.plugins.library" }).catch(() => {});
+  const ok = await api(on ? "/:/scrobble" : "/:/unscrobble", { key: it.key, identifier: "com.plexapp.plugins.library" }).then(() => true, () => false);
+  if (ok) showWatched(it.key, on);
   dataVer++;   // the page you're on refreshes itself; the others when you go back to them
+}
+// The title's cards show it at once, on every page that has them: a library's grid you've
+// scrolled into doesn't reload (it would lose your place), so its card kept the old state.
+function showWatched(key, on) {
+  const apply = (x) => {
+    if (!x || x.key !== key) return;
+    if (x.type === "show" || x.type === "season") x.viewedLeafCount = on ? x.leafCount : 0;
+    else { x.viewCount = on ? Math.max(1, x.viewCount || 0) : 0; x.offset = 0; }
+  };
+  const pages = new Set([page, ...stack, ...pageCache.values()]);
+  for (const p of pages) {
+    if (!p) continue;
+    apply(p.heroItem);
+    for (const r of p.rows || []) for (const x of r.items || []) apply(x);
+  }
+  if (page) { page.rendered = false; drawPage(page); }
 }
 // Mark as watched / unwatched. A whole show or season (all its episodes) asks first, Cancel selected.
 function markWatched(it, on, after) {
@@ -1444,9 +1463,16 @@ function itemMenu(it, extra = []) {
       if (ep) playItem(ep, !!ep.offset); else toast(tr("Couldn't play this"));
     } },
     ...(!many && it.offset ? [{ label: tr("Play from start"), action: () => playItem(it, false) }] : []),
+    ...(!many ? versionItem(it) : []),
+    ...(many ? [{ label: tr("Shuffle"), action: () => shufflePlay(it) }] : []),
+    ...queueItems(it),
+    ...(it.cw ? [{ label: tr("Remove from Continue Watching"), action: () => removeFromContinue(it) }] : []),
+    ...(!many ? togetherItem(it) : []),
+    ...(!many ? [{ label: tr("Get Info"), action: () => infoDialog(it) }] : []),
     { label: watched(it) ? tr("Mark as unwatched") : tr("Mark as watched"), action: () => markWatched(it, !watched(it), after) },
     { label: tr("Audio & subtitles"), action: () => tracksDialog(it, after) },
     { label: tr("Add to Playlist"), action: () => showPage(addToPlaylistPage(it), { push: true }) },
+    ...(it.type === "episode" && it.showKey && it.seasonKey && !(page && page.seasonKey === it.seasonKey) ? [{ label: tr("Go to Season"), action: () => showPage(showPage_(it.showKey, { seasonKey: it.seasonKey, episodeKey: it.key }), { push: true }) }] : []),
     ...((it.type === "episode" || it.type === "season") && it.showKey && !(page && page.showKey === it.showKey) ? [{ label: tr("Go to show"), action: () => showPage(seriesPage(it.showKey), { push: true }) }] : []),
   ];
   const name = !it ? "" : it.type === "episode" ? `${it.title} · ${it.epTitle}` : it.type === "season" ? `${it.title} · ${it.labelBelow || it.sub || ""}` : it.title;
@@ -1457,7 +1483,8 @@ function itemMenu(it, extra = []) {
 function hubRows(hubs) {
   return hubs.filter((h) => h.Metadata && h.Metadata.length).map((h) => ({
     kind: "posters", title: h.title, col: 0,
-    items: h.Metadata.map(norm).map((it) => ({ ...it, labelBelow: "" })),
+    // (Continue Watching's titles can be removed from it, like Plex)
+    items: h.Metadata.map(norm).map((it) => ({ ...it, labelBelow: "", cw: /continueWatching|ondeck|inprogress/i.test(h.hubIdentifier || "") })),
   }));
 }
 function homePage() {
@@ -1543,6 +1570,7 @@ function libChoices(sec) {
     tab: [0, 1, 2, 3].includes(c.tab) ? c.tab : 0,
     sort: Math.max(0, SORTS.findIndex((x) => x.v === c.sort)),
     show: [0, 1, 2].includes(c.show) ? c.show : 0,
+    filter: c.filter && typeof c.filter === "object" && c.filter.q && typeof c.filter.q === "object" ? c.filter : null,
     save: (v) => { try { const a = all(); a[id] = { ...a[id], ...v }; localStorage.setItem(userKey("tvLibChoices"), JSON.stringify(a)); } catch {} },
   };
 }
@@ -1552,7 +1580,40 @@ function libraryPage(sec) {
   const p = makePage({ tabs });
   p.noHero = () => tabs.selected > 0;
   let sort = kept.sort, show = kept.show;
-  const remember = () => kept.save({ tab: tabs.selected, sort: SORTS[sort].v, show });
+  // Filter, like Plex: one of the library's own filters (Genre, Year, Decade, Resolution, Actor…)
+  // and a value — { q: its query, label: "Genre: Comedy" }
+  let filt = kept.filter;
+  const filtQ = () => (filt ? filt.q : {});
+  const remember = () => kept.save({ tab: tabs.selected, sort: SORTS[sort].v, show, filter: filt });
+  const libType = sec.type === "show" ? 2 : sec.type === "artist" ? 8 : 1;
+  const setFilter = (f) => { filt = f; remember(); loadLibrary(); };
+  const chooseFilter = async () => {
+    const all = mc(await api(`/library/sections/${sec.key}/filters`, { type: libType }).catch(() => null)).Directory || [];
+    const cats = all.filter((f) => f.key && !/^(unwatched|unwatchedLeaves|inProgress)$/.test(f.filter || ""));
+    if (!cats.length) return toast(tr("Couldn't load this from your Plex server."));
+    Dialog.open({ layout: "list", title: tr("Filter"), items: [
+      ...(filt ? [{ label: tr("Clear filter"), action: () => setFilter(null) }] : []),
+      ...cats.map((c) => ({ label: (filt && filt.field === c.filter ? "✓  " : "") + c.title, action: () => pickFilterValue(c) })),
+    ] });
+  };
+  const pickFilterValue = async (c) => {
+    // a yes / no one (Unmatched, Duplicates…): on at once
+    if (c.filterType === "boolean") return setFilter({ field: c.filter, q: { [c.filter]: 1 }, label: c.title });
+    const path = String(c.key).replace(/^https?:\/\/[^/]+/, "");
+    const [p0, qs] = path.split("?");
+    const vals = mc(await api(p0, Object.fromEntries(new URLSearchParams(qs || ""))).catch(() => null)).Directory || [];
+    if (!vals.length) return toast(tr("Nothing here"));
+    const qOf = (v) => {
+      // the server's own link for the value ("…/all?genre=12") says how to ask; else filter=key
+      const fq = String(v.fastKey || "").split("?")[1];
+      const q = fq ? Object.fromEntries(new URLSearchParams(fq)) : { [c.filter]: String(v.key) };
+      delete q.type;
+      return q;
+    };
+    const cur = filt && filt.field === c.filter ? vals.findIndex((v) => JSON.stringify(qOf(v)) === JSON.stringify(filt.q)) : -1;
+    Dialog.open({ layout: "list", title: c.title, focus: Math.max(0, cur),
+      items: vals.map((v, i) => ({ label: (i === cur ? "✓  " : "") + v.title, action: () => setFilter({ field: c.filter, q: qOf(v), label: `${c.title}: ${v.title}` }) })) });
+  };
   // What each tab showed last time: switching back shows it at once (then refreshes quietly).
   const tabRows = [];
   const keep = (i) => (rows) => { tabRows[i] = { rows, loadMore: null }; };
@@ -1583,6 +1644,7 @@ function libraryPage(sec) {
         { label: SHOWS[show].label, action: () => Dialog.open({ layout: "list", title: sec.title, focus: show,
           items: SHOWS.map((x, i) => ({ label: (i === show ? "✓  " : "") + x.label, action: () => { show = i; remember(); loadLibrary(); } })) }) },
         { label: sec.type === "show" ? tr("Shows") : sec.type === "artist" ? tr("Artists") : tr("Movies"), plain: true, action: () => {} },
+        { label: filt ? filt.label : tr("Filter"), action: () => chooseFilter() },
         { label: SORTS[sort].label, sortIcon: true, before: tr("by"), action: () => Dialog.open({ layout: "list", title: tr("Sort by"), focus: sort,
           items: SORTS.map((x, i) => ({ label: (i === sort ? "✓  " : "") + x.label, action: () => { sort = i; remember(); loadLibrary(); } })) }) },
         // ⋮: play the library from the top, or something at random
@@ -1599,7 +1661,7 @@ function libraryPage(sec) {
       try {
         // with collections, like Plex: a movie that's in a collection shows as the collection
         // ("300 Collection · 2 movies"), as the library's collection setting on the server says
-        const r = mc(await api(`/library/sections/${sec.key}/all`, { "X-Plex-Container-Start": start, "X-Plex-Container-Size": 84, sort: SORTS[sort].v, includeCollections: 1, ...SHOWS[show].q }));
+        const r = mc(await api(`/library/sections/${sec.key}/all`, { "X-Plex-Container-Start": start, "X-Plex-Container-Size": 84, sort: SORTS[sort].v, includeCollections: filt ? 0 : 1, ...SHOWS[show].q, ...filtQ() }));
         if (libLoad !== loadMore) return;   // sort/show changed meanwhile
         total = r.totalSize ?? r.size ?? 0;
         opts.count = tr("{n} Items", { n: total });
@@ -1636,7 +1698,7 @@ function libraryPage(sec) {
     az = [];
     if (SORTS[sort].v !== "titleSort") { if (page === p) p.draw(); return; }
     try {
-      const d = mc(await api(`/library/sections/${sec.key}/firstCharacter`, { includeCollections: 1, ...SHOWS[show].q })).Directory || [];   // the same list as the grid
+      const d = mc(await api(`/library/sections/${sec.key}/firstCharacter`, { includeCollections: filt ? 0 : 1, ...SHOWS[show].q, ...filtQ() })).Directory || [];   // the same list as the grid
       let n = 0;
       az = d.map((x) => { const e = { ch: x.title, size: Number(x.size) || 0, start: n }; n += e.size; return e; });
     } catch {}
@@ -1901,13 +1963,113 @@ function detailButtons(it, after) {
     layout: "list", title: it.type === "episode" ? `${it.title} · ${it.epTitle}` : it.title,
     items: [
       ...(it.offset ? [{ label: tr("Play from start"), action: () => playItem(it, false) }] : []),
+      ...versionItem(it),
+      ...queueItems(it),
+      ...togetherItem(it),
+      ...(["movie", "episode"].includes(it.type) ? [{ label: tr("Get Info"), action: () => infoDialog(it) }] : []),
       { label: tr("Audio & subtitles"), action: () => tracksDialog(it, after) },
       { label: tr("Add to Playlist"), action: () => showPage(addToPlaylistPage(it), { push: true }) },
+      ...(it.type === "episode" && it.showKey && it.seasonKey ? [{ label: tr("Go to Season"), action: () => showPage(showPage_(it.showKey, { seasonKey: it.seasonKey, episodeKey: it.key }), { push: true }) }] : []),
       ...(it.type === "episode" && it.showKey ? [{ label: tr("Go to show"), action: () => showPage(seriesPage(it.showKey), { push: true }) }] : []),
     ],
   }) });
   return b;
 }
+// Play Version, like Plex: a title in more than one version (4K and 1080p, an extended cut…) —
+// pick which one plays. "4K · HEVC · TrueHD 7.1 · 58 Mbps"
+const versionsOf = (it) => (it && it.raw && it.raw.Media) || [];
+function versionLabel(x) {
+  const r = String(x.videoResolution || "").toLowerCase();
+  const res = r === "4k" ? "4K" : r === "sd" ? "SD" : /^\d+$/.test(r) ? `${r}p` : r.toUpperCase();
+  const vc = { hevc: "HEVC", h264: "H.264", av1: "AV1", vc1: "VC-1", mpeg2video: "MPEG-2", mpeg4: "MPEG-4", vp9: "VP9" }[x.videoCodec] || String(x.videoCodec || "").toUpperCase();
+  const ac = { truehd: "TrueHD", eac3: "Dolby Digital+", ac3: "Dolby Digital", dca: "DTS", "dca-ma": "DTS-HD MA", aac: "AAC", flac: "FLAC", opus: "Opus", mp3: "MP3", pcm: "PCM" }[x.audioCodec] || String(x.audioCodec || "").toUpperCase();
+  const ch = { 1: "Mono", 2: tr("Stereo"), 6: "5.1", 8: "7.1" }[x.audioChannels] || (x.audioChannels ? `${x.audioChannels}ch` : "");
+  const rate = x.bitrate ? `${Math.round(x.bitrate / 100) / 10} Mbps` : "";
+  return [x.title || x.editionTitle || "", res, vc, [ac, ch].filter(Boolean).join(" "), rate].filter(Boolean).join(" · ");
+}
+// ---- the play queue (tv-player.js PlayQueue): Play Next / Add to Queue, Shuffle ----
+// A title's videos to queue: a movie or episode itself; a season or show from its next episode
+// not watched (in watch order, specials where they aired), all of them when it's all watched.
+async function queueKeys(it) {
+  if (it.type === "movie" || it.type === "episode") return [String(it.key)];
+  const path = it.type === "season" ? `/library/metadata/${it.key}/children` : `/library/metadata/${it.showKey || it.key}/allLeaves`;
+  let eps = (mc(await api(path)).Metadata || []).filter((e) => e.type === "episode");
+  if (it.type === "show") eps = watchOrder(eps, lastPrefs.specialsInOrder !== false);
+  const from = eps.findIndex((e) => !(e.viewCount > 0 && !e.viewOffset));
+  return (from > 0 ? eps.slice(from) : eps).map((e) => String(e.ratingKey));
+}
+const queueItems = (it) => {
+  if (!it || !it.key || it.cloud || !["movie", "episode", "season", "show"].includes(it.type)) return [];
+  const add = (front) => async () => {
+    const keys = await queueKeys(it).catch(() => []);
+    if (!keys.length) return toast(tr("Couldn't play this"));
+    const n = PlayQueue.add(keys, front);
+    toast(front ? tr("Plays next, after the video you start") : tr("Added to the queue ({n})", { n }));
+  };
+  const n = PlayQueue.items().length;
+  return [{ label: tr("Play Next"), action: add(true) }, { label: tr("Add to Queue"), action: add(false) },
+    ...(n ? [{ label: tr("Clear the queue ({n})", { n }), action: () => { PlayQueue.clear(); toast(tr("Queue cleared")); } }] : [])];
+};
+// Shuffle a show or season, like Plex: all its episodes in a random order.
+async function shufflePlay(it) {
+  const path = it.type === "season" ? `/library/metadata/${it.key}/children` : `/library/metadata/${it.showKey || it.key}/allLeaves`;
+  const eps = (mc(await api(path).catch(() => null)).Metadata || []).filter((e) => e.type === "episode");
+  if (!eps.length) return toast(tr("Couldn't play this"));
+  for (let i = eps.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [eps[i], eps[j]] = [eps[j], eps[i]]; }
+  PlayQueue.set(eps.slice(1).map((e) => e.ratingKey), true);
+  playItem(norm(eps[0]), false, null, true);
+}
+// Remove from Continue Watching, like Plex: the server's own action (from its /media/providers).
+let cwAction = null;
+async function removeFromContinue(it) {
+  if (!cwAction) {
+    const r = await api("/media/providers").catch(() => null);
+    for (const prov of mc(r).MediaProvider || []) for (const f of prov.Feature || []) for (const a of f.Action || []) if (a.id === "removeFromContinueWatching") cwAction = a.key;
+    cwAction = cwAction || "/actions/removeFromContinueWatching";
+  }
+  const ok = await desktop.tvApiPut(cwAction, { ratingKey: it.key }).then(() => true, () => false);
+  if (!ok) return toast(tr("Couldn't change this"));
+  for (const p of new Set([page, ...stack])) for (const r of (p && p.rows) || []) if (r.items) r.items = r.items.filter((x) => !(x.cw && x.key === it.key));
+  if (page) { page.rendered = false; drawPage(page); }
+  dataVer++;
+  toast(tr("Removed from Continue Watching"));
+}
+// Get Info, like Plex: the file(s) and what's in them.
+async function infoDialog(it) {
+  const m = (mc(await api(`/library/metadata/${it.key}`).catch(() => null)).Metadata || [])[0];
+  if (!m) return toast(tr("Couldn't load this from your Plex server."));
+  const size = (b) => (!b ? "" : b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round(b / 1e6)} MB`);
+  const lines = [];
+  (m.Media || []).forEach((x, i) => {
+    if ((m.Media || []).length > 1) lines.push(`${tr("Version")} ${i + 1}: ${versionLabel(x)}`);
+    for (const part of x.Part || []) {
+      lines.push(`${tr("File")}:  ${part.file || ""}`);
+      lines.push([size(part.size), String(x.container || "").toUpperCase(), fmtDuration(part.duration || x.duration), x.bitrate ? `${Math.round(x.bitrate / 100) / 10} Mbps` : ""].filter(Boolean).join(" · "));
+      const st = part.Stream || [];
+      const kind = (t, label) => {
+        const l = st.filter((s) => s.streamType === t);
+        if (l.length) lines.push("", `${label}:`, ...l.map((s) => `   ${s.extendedDisplayTitle || s.displayTitle || s.codec || ""}${s.selected ? "  ✓" : ""}`));
+      };
+      kind(1, tr("Video")); kind(2, tr("Audio")); kind(3, tr("Subtitles"));
+      lines.push("", "");
+    }
+  });
+  if (m.addedAt) lines.push(`${tr("Added")}:  ${fmtDate(m.addedAt * 1000)}`);
+  Dialog.open({ layout: "list", cls: "summary", title: it.type === "episode" ? `${it.title} · ${it.epTitle}` : it.title, scrollText: true,
+    items: [{ label: tr("Close"), desc: lines.join("\n").replace(/\n{3,}/g, "\n\n").trim(), action: () => {} }] });
+  $("dlgSide").scrollTop = 0;
+}
+
+// Watch Together, like Plex: in Plex's own app (PC mode), which plays it in step with your
+// friends (PlexDeck's player can't); press Watch Together on the page that opens.
+const togetherItem = (it) => (!it || !["movie", "episode"].includes(it.type) || !S ? [] : [{ label: tr("Watch Together"), action: () => {
+  toast(tr("Opening it in PC mode: press Watch Together there"));
+  desktop.tvOpenPc(`#!/server/${S.machineId}/details?key=${encodeURIComponent(`/library/metadata/${it.key}`)}`);
+} }]);
+const versionItem = (it) => (versionsOf(it).length < 2 ? [] : [{ label: tr("Play Version"), action: () => Dialog.open({
+  layout: "list", title: tr("Play Version"),
+  items: versionsOf(it).map((x) => ({ label: versionLabel(x), action: () => playItem(it, !!it.offset, x.id) })),
+}) }]);
 async function onWatchlist(it) {
   const r = await desktop.tvWatchlist().catch(() => null);
   const g = String(it.guid || (it.raw && it.raw.guid) || "");
@@ -2016,6 +2178,7 @@ function seriesPage(showKey) {
     if (!old.length && grid[0] && !(grid[0].items[0].raw.index > 0) && grid[0].items.length > 1) grid[0].col = 1;
     const b = detailButtons(show, refresh);
     b[0] = { icon: "play", label: deck && deck.offset ? tr("Resume") : tr("Watch"), named: true, action: () => playNext().catch(() => toast(tr("Couldn't play this"))) };
+    b.splice(1, 0, { icon: "shuffle", label: tr("Shuffle"), action: () => shufflePlay(show) });
     const keepRow = p.rows.length ? p.row : 0;
     p.rows = [{ kind: "buttons", col: 0, items: b, note: show.summary }, ...grid, ...more];
     p.row = Math.min(keepRow, p.rows.length - 1);
@@ -2055,6 +2218,7 @@ function episodeStripPage(showKey, { seasonKey = null, episodeKey = null } = {})
   async function loadSeason(i, focusKey) {
     const season = seasons[i];
     if (!season) return;
+    p.seasonKey = season.key;   // (its episodes' menus have no "Go to Season" here)
     const specials = seasons.find((s) => Number(s.raw.index) === 0);
     const eps = (await seasonEpisodes(season.key, Number(season.raw.index), specials && specials.key)).map(norm)
       .map((e) => (Number(season.raw.index) > 0 && Number(e.seasonNo) === 0 ? { ...e, special: true } : e));
@@ -2136,6 +2300,7 @@ function showPage_(showKey, { seasonKey = null, episodeKey = null } = {}) {
   async function loadSeason(i, focusKey) {
     const season = seasons[i];
     if (!season) return;
+    p.seasonKey = season.key;   // (its episodes' menus have no "Go to Season" here)
     const specials = seasons.find((s) => Number(s.raw.index) === 0);
     const inSeason = Number(season.raw.index) > 0;
     const eps = (await seasonEpisodes(season.key, Number(season.raw.index), specials && specials.key)).map(norm).map((e) => {
@@ -2152,6 +2317,7 @@ function showPage_(showKey, { seasonKey = null, episodeKey = null } = {}) {
     const next = eps.find((e) => e.offset) || eps.find((e) => !watched(e)) || eps[0];
     const b = detailButtons({ ...season, title: show ? show.title : season.title }, () => loadSeason(tabs.selected)).filter((x) => x.icon !== "bookmark");
     b[0] = { icon: "play", label: next && next.offset ? tr("Resume") : tr("Watch"), named: true, action: () => { if (next) playItem(next, !!next.offset); } };
+    b.splice(1, 0, { icon: "shuffle", label: tr("Shuffle"), action: () => shufflePlay(season) });
     const old = p.rows.filter((r) => r.eps);
     const keep = old.length && p.rows.length ? p.row : null;
     p.rows = [{ kind: "buttons", col: 0, items: b, note: season.summary || (show && show.summary) || "" }, ...gridOf(eps, old)];
@@ -3232,6 +3398,6 @@ if (OSD) {
     Player.init({ S, api, put: (p, q) => desktop.tvApiPut(p, q), prefs: () => lastPrefs, onClose: () => {}, fallback: () => {} });
     const q = new URLSearchParams(location.search);
     const at = q.get("at");
-    Player.open({ key: q.get("key") }, { resume: q.get("resume") === "1", at: at ? Number(at) : null, native: true });
+    Player.open({ key: q.get("key") }, { resume: q.get("resume") === "1", at: at ? Number(at) : null, native: true, media: q.get("media") || null });
   })();
 } else start();

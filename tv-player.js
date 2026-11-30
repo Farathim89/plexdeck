@@ -241,8 +241,54 @@ const Player = (() => {
     return openMenu(tr("Quality"), list.map((q, i) => ({ label: q.label, sub: q.sub, value: i, selected: i === (mpvMode ? 0 : quality), radio: true })), (i) => { if (mpvMode) return; quality = i; load(position()); }, parent);
   }
   function subsMenu(parent) {
-    return openMenu(tr("Subtitles"), [{ label: tr("None"), value: 0, selected: !streams.subtitle.some((x) => x.selected), radio: true },
-      ...streams.subtitle.map((x) => ({ label: x.label, value: x.id, selected: x.selected, radio: true }))], setSubtitle, parent);
+    const me = openMenu(tr("Subtitles"), [{ label: tr("None"), value: 0, selected: !streams.subtitle.some((x) => x.selected), radio: true },
+      ...streams.subtitle.map((x) => ({ label: x.label, value: x.id, selected: x.selected, radio: true })),
+      ...(meta && meta.ratingKey ? [{ label: tr("Search for subtitles…"), value: "search" }] : [])],
+    (v) => (v === "search" ? searchSubtitles(me) : setSubtitle(v)), parent);
+    return me;
+  }
+  // Search for subtitles, like Plex: your server looks them up (OpenSubtitles and the other
+  // providers set up on it) and downloads the one you pick next to the video; it's then chosen.
+  const SUB_LANGS = { English: "en", Swedish: "sv", Japanese: "ja", German: "de", French: "fr", Spanish: "es", Italian: "it", Korean: "ko", Chinese: "zh" };
+  let subSearch = 0;
+  function searchSubtitles(parent) {
+    const pref = (ctx.prefs() || {}).preferredSubtitleLang;
+    const langs = [pref, ...Object.keys(SUB_LANGS).filter((l) => l !== pref)].filter((l) => SUB_LANGS[l]);
+    const me = openMenu(tr("Search for subtitles"), langs.map((l) => ({ label: tr(l), value: l })), (l) => findSubtitles(l, me), parent);
+  }
+  async function findSubtitles(lang, parent) {
+    const my = ++subSearch, forKey = meta.ratingKey;
+    const wait = openMenu(tr(lang), [{ label: tr("Searching…"), value: null }], () => {}, parent);
+    const found = (mc(await ctx.api(`/library/metadata/${forKey}/subtitles`, { language: SUB_LANGS[lang], hearingImpaired: 0, forced: 0 }).catch(() => null)).Stream || [])
+      .sort((a, b) => (b.perfectMatch ? 1 : 0) - (a.perfectMatch ? 1 : 0) || (Number(b.score) || 0) - (Number(a.score) || 0));
+    if (my !== subSearch || !active || !meta || meta.ratingKey !== forKey || menu !== wait) return;   // moved on meanwhile
+    if (!found.length) { openMenu(tr(lang), [{ label: tr("Nothing found"), value: null }], () => {}, parent); return; }
+    openMenu(tr(lang), found.slice(0, 40).map((s) => ({
+      label: s.title || s.displayTitle || s.providerTitle || "",
+      sub: [s.providerTitle, s.perfectMatch ? tr("Perfect match") : "", s.hearingImpaired ? "SDH" : "", s.downloaded ? tr("Downloaded") : ""].filter(Boolean).join(" · "),
+      value: s,
+    })), (s) => s && downloadSubtitle(s), parent);
+  }
+  async function downloadSubtitle(s) {
+    const forKey = meta.ratingKey, had = new Set(streams.subtitle.map((x) => String(x.id)));
+    openMenu(tr("Search for subtitles"), [{ label: tr("Downloading…"), value: null }], () => {});
+    const ok = await ctx.put(`/library/metadata/${forKey}/subtitles`, { key: s.key, codec: s.codec || "srt", language: s.language || "",
+      hearingImpaired: s.hearingImpaired ? 1 : 0, forced: s.forced ? 1 : 0, providerTitle: s.providerTitle || "" }).then(() => true, () => false);
+    // the server fetches it in the background: look for the new subtitle a few times
+    for (let i = 0; ok && i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!active || !meta || meta.ratingKey !== forKey) return;
+      const m = (mc(await ctx.api(`/library/metadata/${forKey}`).catch(() => null)).Metadata || [])[0];
+      const part = m && (m.Media || []).flatMap((x) => x.Part || []).find((x) => x.id === partId);
+      const fresh = part && (part.Stream || []).find((x) => x.streamType === 3 && !had.has(String(x.id)));
+      if (fresh) {
+        readStreams(part);
+        if (menu) closeMenu();
+        await setSubtitle(fresh.id);
+        return;
+      }
+    }
+    if (active) openMenu(tr("Search for subtitles"), [{ label: ok ? tr("It didn't arrive, try another one") : tr("Couldn't download it"), value: null }], () => {});
   }
   function audioMenu(parent) {
     return openMenu(tr("Audio"), streams.audio.map((a) => ({ label: a.label, value: a.id, selected: a.selected, radio: true })), setAudio, parent);
@@ -281,7 +327,7 @@ const Player = (() => {
   function streamUrl(offset) {
     const q = QUALITIES[quality];
     const p = new URLSearchParams({
-      hasMDE: 1, path: `/library/metadata/${meta.ratingKey}`, mediaIndex: 0, partIndex: 0,
+      hasMDE: 1, path: `/library/metadata/${meta.ratingKey}`, mediaIndex: mediaIdx, partIndex: 0,
       protocol: "hls", fastSeek: 1, directPlay: 0, directStream: 1, directStreamAudio: 1,
       subtitleSize: 100, audioBoost: 100, location: "lan", videoQuality: 100,
       maxVideoBitrate: q.bitrate, offset: Math.floor(offset), session, subtitles: "burn", copyts: 1,
@@ -372,7 +418,7 @@ const Player = (() => {
   }
 
   // ---- open / close ---------------------------------------------------------------------
-  async function open(item, { resume = false, at = null, native = false } = {}) {
+  async function open(item, { resume = false, at = null, native = false, media = null } = {}) {
     if (native && !mpvV) mpvV = MpvVideo();
     if (native) { mpvMode = true; wireEvents(mpvV); }
     plExpected = null; plFor = null;   // our own file change mustn't count as Next / Previous
@@ -387,6 +433,13 @@ const Player = (() => {
     document.body.classList.add("playing");
     const m = (mc(await ctx.api(`/library/metadata/${item.key}`, { includeMarkers: 1, includeChapters: 1 })).Metadata || [])[0];
     if (!m) { close(false); return; }
+    // Play Version: the chosen one goes first (everything here plays Media[0]); the server's
+    // own number for it is what the converted stream asks for
+    mediaIdx = 0;
+    if (media != null && m.Media && m.Media.length > 1) {
+      const i = m.Media.findIndex((x) => String(x.id) === String(media));
+      if (i > 0) { mediaIdx = i; m.Media = [m.Media[i], ...m.Media.filter((_, j) => j !== i)]; }
+    }
     meta = m;
     scrobbled = false; skipped = new Set(); nextEp = null; upNextShown = false; upNextCancelled = false;
     prefsApplied = false;
@@ -408,7 +461,7 @@ const Player = (() => {
     const rewind = Number((ctx.prefs() || {}).rewindOnResume) || 0;
     const start = at != null ? at : resume && m.viewOffset ? Math.max(0, m.viewOffset / 1000 - rewind) : 0;
     load(start);
-    if (ep) findNext(); else { neighboursKnown = true; syncPlaylist(); }
+    findNext();
     btn = 0; zone = 0;
     showControls(false);
     clearInterval(tlTimer);
@@ -420,7 +473,21 @@ const Player = (() => {
       language: (s.language || "").toLowerCase(), languageCode: (s.languageCode || "").toLowerCase(), forced: !!s.forced, sdh: !!s.hearingImpaired });
     streams = { audio: all.filter((s) => s.streamType === 2).map(pick), subtitle: all.filter((s) => s.streamType === 3).map(pick) };
   }
+  // The next video: the play queue's first (Play Next / Add to Queue / Shuffle), else the episode
+  // after this one; the one before it for Previous.
+  let nextQueued = false;
   async function findNext() {
+    nextQueued = false;
+    const q = PlayQueue.peek();
+    if (q && String(q) === String(meta.ratingKey)) PlayQueue.drop(q);   // (it's this one)
+    const queued = PlayQueue.peek();
+    if (queued) {
+      try {
+        const m = (mc(await ctx.api(`/library/metadata/${queued}`)).Metadata || [])[0];
+        if (m) { nextEp = m; nextQueued = true; }
+      } catch {}
+    }
+    if (meta.type !== "episode") { neighboursKnown = true; syncPlaylist(); return; }
     try {
       // (specials where they aired, like Plex: see watchOrder in tv.js; one without a date only
       // when it's playing now)
@@ -428,15 +495,16 @@ const Player = (() => {
       const leaves = watchOrder(mc(await ctx.api(`/library/metadata/${meta.grandparentRatingKey}/allLeaves`)).Metadata || [],
         (ctx.prefs() || {}).specialsInOrder !== false, undated);
       const i = leaves.findIndex((x) => String(x.ratingKey) === String(meta.ratingKey));
-      nextEp = i >= 0 ? leaves[i + 1] || null : null;
+      if (!nextQueued) nextEp = i >= 0 ? leaves[i + 1] || null : null;
       prevEp = i > 0 ? leaves[i - 1] : null;
     } catch {}
     neighboursKnown = true;
     syncPlaylist();
   }
-  let prevEp = null;
+  let prevEp = null, mediaIdx = 0;
   function close(changed = true) {
     if (!active) return;
+    PlayQueue.endShuffle();
     timeline("stopped");
     active = false;
     clearInterval(tlTimer); clearTimeout(hideTimer); clearTimeout(upNextTimer);
@@ -459,6 +527,7 @@ const Player = (() => {
   function playNext() {
     if (!nextEp) return close();
     const n = nextEp;
+    if (nextQueued) PlayQueue.drop(n.ratingKey);
     timeline("stopped");
     clearTimeout(upNextTimer);
     $("pUpNext").hidden = true;
@@ -663,7 +732,7 @@ const Player = (() => {
   function showUpNext() {
     upNextShown = true;
     const n = nextEp;
-    $("pUpNextTitle").textContent = `S${n.parentIndex} • E${n.index}  ·  ${n.title}`;
+    $("pUpNextTitle").textContent = n.type === "episode" ? `S${n.parentIndex} • E${n.index}  ·  ${n.title}` : n.year ? `${n.title} (${n.year})` : n.title;
     const img = n.thumb ? `${ctx.S.uri}/photo/:/transcode?width=480&height=270&minSize=1&upscale=1&url=${encodeURIComponent(n.thumb)}&X-Plex-Token=${ctx.S.token}` : "";
     $("pUpNextImg").src = img;
     $("pUpNext").hidden = false;
@@ -847,4 +916,32 @@ const Player = (() => {
   }
 
   return { init, open, close, act, wheel, isActive: () => active };
+})();
+
+// ---- the play queue, like Plex's: Play Next / Add to Queue, and Shuffle ----------------------
+// What plays after the video that's on (before its next episode). Kept in localStorage, which TV
+// mode and the native player's controls layer share, per Plex user. A shuffle lasts as long as
+// its player: closing it (or starting something else) drops what's left of it.
+const PlayQueue = (() => {
+  const key = () => userKey("tvQueue");
+  const read = () => {
+    try { const v = JSON.parse(localStorage.getItem(key()) || "null"); if (v && Array.isArray(v.items)) return v; } catch {}
+    return { items: [], shuffle: false };
+  };
+  const write = (v) => { try { localStorage.setItem(key(), JSON.stringify(v)); } catch {} };
+  return {
+    items: () => read().items,
+    // keys (ratingKeys) at the front (Play Next) or the end (Add to Queue); a leftover shuffle goes
+    add(keys, front = false) {
+      const v = read(); if (v.shuffle) v.items = [];
+      const ks = keys.map(String), rest = v.items.filter((k) => !ks.includes(k));
+      write({ items: front ? [...ks, ...rest] : [...rest, ...ks], shuffle: false });
+      return read().items.length;
+    },
+    set(keys, shuffle = false) { write({ items: keys.map(String), shuffle }); },
+    peek: () => read().items[0] || null,
+    drop(k) { const v = read(); const i = v.items.indexOf(String(k)); if (i >= 0) { v.items.splice(i, 1); write(v); } },
+    clear() { write({ items: [], shuffle: false }); },
+    endShuffle() { if (read().shuffle) this.clear(); },
+  };
 })();

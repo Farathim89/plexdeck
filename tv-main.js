@@ -266,7 +266,11 @@ function init(deps) {
     if (!fromApiPage(e) || typeof p !== "string" || !p.startsWith("/")) return null;
     // Only reading, plus the one change the audio & subtitle tool makes (track choice per file).
     // Allowed changes: the track choice per file, and adding to / creating / editing playlists.
-    const ALLOW = [["PUT", /^\/library\/parts\/\d+$/], ["PUT", /^\/playlists\/\d+\/items$/], ["POST", /^\/playlists$/], ["DELETE", /^\/playlists\/\d+\/items\/\d+$/]];
+    // …and Remove from Continue Watching (the server's own action, see tv.js removeFromContinue).
+    const ALLOW = [["PUT", /^\/library\/parts\/\d+$/], ["PUT", /^\/playlists\/\d+\/items$/], ["POST", /^\/playlists$/], ["DELETE", /^\/playlists\/\d+\/items\/\d+$/],
+      ["PUT", /^\/actions\/removeFromContinueWatching$/],
+      // …and downloading subtitles the server found (the player's Search for subtitles)
+      ["PUT", /^\/library\/metadata\/\d+\/subtitles$/]];
     const m = ALLOW.some(([mm, re]) => mm === method && re.test(p)) ? method : "GET";
     const build = (s) => {
       const url = new URL(s.uri + p);
@@ -381,7 +385,9 @@ function init(deps) {
     const r = await fetchJson(`${s.uri}/status/sessions`, s.token, 8000).catch(() => null);
     const list = (r && r.MediaContainer && r.MediaContainer.Metadata) || [];
     const mine = list.find((m) => m.Player && m.Player.machineIdentifier === clientId && m.type !== "track");
-    return mine && mine.ratingKey ? { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0 } : null;
+    // (with the version Plex Web plays: its Play Version)
+    const media = mine && mine.Media && mine.Media[0] && mine.Media[0].id;
+    return mine && mine.ratingKey ? { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0, media: media != null ? String(media) : null } : null;
   });
   ipcMain.on("tv:play", (e, item) => { if (fromTv(e)) play(item || {}); });
   ipcMain.on("tv:open-pc", (e, hash) => { if (fromTv(e)) openInPc(typeof hash === "string" ? hash : ""); });

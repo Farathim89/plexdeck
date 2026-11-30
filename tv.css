@@ -579,7 +579,9 @@ body.no-hero.lib-bar #rowsWindow { top: 200px; }
 body.no-hero #bg { background: linear-gradient(160deg, #262626 0%, #121212 55%, #1d1d1d 100%) !important; }
 .card .img { border-radius: 12px; border: none; box-shadow: 0 6px 18px rgba(0,0,0,.45); outline: 4px solid transparent; outline-offset: 4px; }
 .card.focus .img { outline-color: #fff; transform: none; }
-.card .badge { top: 8px; right: 8px; border-radius: 6px; padding: 2px 8px; background: rgba(0,0,0,.7); }
+/* the ✓ / episodes-left badge fills the card's top-right corner, like Plex (rounded only toward the picture) */
+.card .badge { top: 0; right: 0; border-radius: 0 0 0 12px; padding: 6px 14px 7px 15px; min-width: 46px; justify-content: center;
+  background: rgba(0,0,0,.82); font-weight: 700; }
 .card.g .label { font-size: calc(24px * var(--ts, 1)); color: #fff; }
 .card.g .label.small { font-size: calc(21px * var(--ts, 1)); color: rgba(255,255,255,.65); }
 
