@@ -453,6 +453,11 @@ body.mini #stage { display: none; }
   display: grid; place-items: center; font-size: calc(28px * var(--ts, 1)); padding: 0 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: width .12s ease, height .12s ease, background .12s ease; }
 #dlg.list .dl { width: 600px; }
+/* a long ⋯ menu (Triangle on a title): slimmer rows, and the list scrolls when it doesn't fit */
+#dlg.list:not(.summary) #dlgList { bottom: 40px; gap: 12px; justify-content: flex-start; overflow-y: auto; overflow-x: hidden;
+  padding: 4px 0 24px; scrollbar-width: none; }
+#dlg.list:not(.summary) #dlgList::-webkit-scrollbar { display: none; }
+#dlg.list:not(.summary) .dl, #dlg.list:not(.summary) .dl.focus { flex: none; height: 60px; font-size: calc(26px * var(--ts, 1)); }
 .dl.focus { width: 740px; height: 88px; background: #fff; color: #1b1b1b; font-size: calc(30px * var(--ts, 1)); }
 #dlg.list .dl.focus { width: 600px; height: 80px; font-size: calc(28px * var(--ts, 1)); }
 /* a summary in full (OK on a cut-off one, tv.js showSummary): the title, the text (Up / Down

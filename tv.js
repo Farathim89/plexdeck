@@ -881,6 +881,9 @@ const Dialog = (() => {
     $("dlgName").textContent = o.name || "";
     $("dlgDesc").textContent = (o.items[o.i] && o.items[o.i].desc) || "";
     $("dlgList").innerHTML = o.items.map((it, i) => `<div class="dl ${i === o.i ? "focus" : ""}">${esc(it.label)}</div>`).join("");
+    // (a list too long for the screen scrolls: keep the focused choice in view)
+    const f = $("dlgList").children[o.i];
+    if (f) f.scrollIntoView({ block: "nearest" });
   }
   function act(name) {
     const o = cur;
