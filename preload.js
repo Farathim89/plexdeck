@@ -159,6 +159,9 @@ if (location.protocol === "file:") {
     pcOpenWeb: (what) => ipcRenderer.send("pc:open-web", what || {}),
     pcWebSidebar: () => ipcRenderer.invoke("pc:web-sidebar"),
     pcSignOut: () => ipcRenderer.invoke("pc:sign-out"),
+    pcOpenUrl: (url) => ipcRenderer.send("pc:open-url", url),
+    pcFullscreen: () => ipcRenderer.send("pc:fullscreen"),
+    pcSaveFile: (key) => ipcRenderer.invoke("pc:save-file", key),
     onPc: (name, cb) => {
       if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:hidden", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
@@ -400,29 +403,51 @@ function plexExtras() {
       try { el.dispatchEvent(new Ev(type, o)); } catch {}
     }
   }
-  // From PC mode's own pages: Watch Together… and Share… of a title are Plex's own (its friends,
-  // its rooms). Its page for the title is opened and the button pressed, so Plex's own dialog
-  // is what you get. Nothing is sent before you choose someone there.
-  ipcRenderer.on("plex:preplay-action", async (_e, { action, key } = {}) => {
-    const want = encodeURIComponent(`/library/metadata/${key}`);
+  // From PC mode's own pages: what is Plex's own to do (Watch Together and Share with its
+  // friends, its dialogs to edit, fix a match, optimize, grant access to a library…). The
+  // page for the title or library is open; here its button or menu entry is pressed, so Plex's
+  // own dialog is what you get. Nothing is sent or changed before you choose it there.
+  // (Delete only opens the menu: that one you press yourself.)
+  ipcRenderer.on("plex:page-action", async (_e, { kind, action, key } = {}) => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const q = (s) => document.querySelector(s);
+    const want = kind === "library" ? `source=${key}` : encodeURIComponent(`/library/metadata/${key}`);
+    const opener = () => (kind === "library"
+      ? [...document.querySelectorAll('button[aria-label="Actions"]')].find((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.left > 280 && r.top < 140; })
+      : q('[data-testid="preplay-more"]'));
     for (const until = Date.now() + 12000; Date.now() < until;) {
-      if (location.hash.includes(want) && q('[data-testid="preplay-more"]')) break;
+      if (location.hash.includes(want) && opener()) break;
       await wait(250);
     }
     await wait(500);   // (the page's buttons settle)
-    if (!location.hash.includes(want)) return;
-    if (action === "share") { const b = q('[data-testid="preplay-shareWithFriendsAction"]'); if (b) pageClick(b); return; }
-    const more = q('[data-testid="preplay-more"]');
-    if (action !== "together" || !more) return;
-    pageClick(more);
-    for (let i = 0; i < 14; i++) {
-      await wait(150);
-      const it = [...document.querySelectorAll('[data-testid="dropdownItem"]')].find((b) => /watch together/i.test(b.textContent || ""));
-      if (it) { pageClick(it); return; }
+    if (!location.hash.includes(want) || !opener()) return;
+    if (kind === "item" && action === "share") { const b = q('[data-testid="preplay-shareWithFriendsAction"]'); if (b) pageClick(b); return; }
+    if (kind === "item" && action === "edit") { const b = q('[data-testid="preplay-edit"]'); if (b) pageClick(b); return; }
+    const entry = async (re) => {
+      for (let i = 0; i < 14; i++) {
+        const it = [...document.querySelectorAll('[data-testid="dropdownItem"], [role="menuitem"]')].find((b) => re.test((b.textContent || "").trim()));
+        if (it) return it;
+        await wait(150);
+      }
+      return null;   // (Plex in another language: its menu stays open)
+    };
+    const hover = (el) => {
+      const r = el.getBoundingClientRect(), o = { bubbles: true, view: window, clientX: r.left + 12, clientY: r.top + r.height / 2 };
+      for (const [t, Ev] of [["pointerover", PointerEvent], ["pointerenter", PointerEvent], ["mouseover", MouseEvent], ["mouseenter", MouseEvent], ["pointermove", PointerEvent], ["mousemove", MouseEvent]]) {
+        try { el.dispatchEvent(new Ev(t, o)); } catch {}
+      }
+    };
+    pageClick(opener());
+    const TEXT = { together: /^watch together/i, fixmatch: /^fix match/i, optimize: /^optimize/i, grant: /^grant access/i, report: /^report issue/i };
+    if (kind === "library" && (action === "edit" || action === "delete")) {
+      const manage = await entry(/^manage library/i);
+      if (!manage) return;
+      hover(manage);
+      if (action === "edit") { const it = await entry(/^edit/i); if (it) pageClick(it); }
+      return;
     }
-    // (Plex in another language: its More menu stays open, Watch Together is the first entry)
+    const it = TEXT[action] && await entry(TEXT[action]);
+    if (it) pageClick(it);
   });
   // Close Plex's player: show its controls, press Close; again until it's gone. Gives the tries.
   let closingPlex = false;

@@ -51,6 +51,10 @@ const ICON = {
   prev: svg('<path d="M7 5h2v14H7zM20 5v14L10 12z"/>'),
   next: svg('<path d="M15 5h2v14h-2zM4 5v14l10-7z"/>'),
   pause: svg('<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>'),
+  full: svg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>'),
+  pulse: svg('<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>'),
+  share: svg('<path d="M12 15V4M8 8l4-4 4 4"/><path d="M6 12v7h12v-7"/>'),
+  pencil: svg('<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>'),
   vol: svg('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
 };
 
@@ -127,18 +131,48 @@ function saveSide(ids) {
   drawSide();
   if (shown === "#/home") route({ keepScroll: true });   // (Home's rows follow the sidebar)
 }
-function sideMenu(id, x, y) {
-  const ids = pinnedIds(), i = ids.indexOf(id);
-  const move = (to) => { const a = ids.filter((k) => k !== id); a.splice(to, 0, id); saveSide(a); };
-  const rows = i >= 0 ? [
-    ...(i > 0 ? [{ l: tr("Move Up"), do: () => move(i - 1) }, { l: tr("Move to Top"), do: () => move(0) }] : []),
-    ...(i < ids.length - 1 ? [{ l: tr("Move Down"), do: () => move(i + 1) }] : []),
-    { sep: true },
-    { l: tr("Unpin"), do: () => saveSide(ids.filter((k) => k !== id)) },
-  ] : [{ l: tr("Pin"), do: () => saveSide([...ids, id]) }];
+// A library's ⋮ (in the sidebar and beside its name on its page), like Plex's: Unpin / Pin,
+// Reorder, and for the server's owner Scan Library Files, Grant Access…, Manage Library.
+let reorder = false;
+function sideMenu(id, x, y, opt) {
+  const ids = pinnedIds(), pinned = ids.includes(id);
+  const sec = sections.find((k) => String(k.key) === id);
+  const rows = pinned ? [{ l: tr("Unpin"), do: () => saveSide(ids.filter((k) => k !== id)) }, { l: tr("Reorder"), do: () => setReorder(true) }]
+    : [{ l: tr("Pin"), do: () => saveSide([...ids, id]) }];
+  if (sec && S && S.owned) {
+    rows.push({ l: tr("Scan Library Files"), do: () => libAction(sec, "scan") },
+      { l: tr("Grant Access…"), do: () => desktop.pcOpenWeb({ kind: "library", key: sec.key, action: "grant" }) },
+      { l: tr("Manage Library"), sub: async () => [
+        { l: tr("Edit…"), do: () => desktop.pcOpenWeb({ kind: "library", key: sec.key, action: "edit" }) },
+        { l: tr("Refresh All Metadata"), do: () => libAction(sec, "refresh") },
+        { l: tr("Empty Trash"), do: () => libAction(sec, "trash") },
+        { l: tr("Analyze"), do: () => libAction(sec, "analyze") },
+        // (Plex's own page, its menu open: deleting a library is pressed there, by you)
+        { l: tr("Delete…"), do: () => desktop.pcOpenWeb({ kind: "library", key: sec.key, action: "delete" }) },
+      ] });
+  }
   if (sideEdit()) rows.push({ sep: true }, { l: tr("Reset to Plex's Order"), do: () => { try { localStorage.removeItem(userKey("pcSideEdit")); } catch {} drawSide(); if (shown === "#/home") route({ keepScroll: true }); } });
-  while (rows.length && rows[0].sep) rows.shift();
-  openMenu(rows, x, y);
+  openMenu(rows, x, y, opt);
+}
+// Reorder, like Plex: the pinned libraries get arrows (and can be dragged) until Done.
+function setReorder(on) {
+  reorder = !!on;
+  document.body.classList.toggle("reorder", reorder);
+  drawSide();
+}
+function moveSide(id, by) {
+  const ids = pinnedIds(), i = ids.indexOf(id), to = i + by;
+  if (i < 0 || to < 0 || to >= ids.length) return;
+  ids.splice(i, 1); ids.splice(to, 0, id);
+  saveSide(ids);
+}
+async function libAction(sec, what) {
+  const path = `/library/sections/${sec.key}/${what === "trash" ? "emptyTrash" : what === "analyze" ? "analyze" : "refresh"}`;
+  if (what === "refresh" && !(await confirmBox(tr("Refresh All Metadata"), tr("All of {name} gets its details, posters and art again from the internet. In a big library that takes a while.", { name: sec.title }), tr("Refresh")))) return;
+  if (what === "trash" && !(await confirmBox(tr("Empty Trash"), tr("Titles in {name} whose files are gone are removed from the library.", { name: sec.title }), tr("Empty Trash")))) return;
+  const ok = await (what === "scan" || what === "refresh" ? api(path, what === "refresh" ? { force: 1 } : {}) : desktop.tvApiSend("PUT", path, {})).then(() => true, () => false);
+  toast(!ok ? tr("Couldn't change this") : what === "scan" ? tr("Scanning {name}…", { name: sec.title }) : what === "refresh" ? tr("Refreshing metadata…")
+    : what === "analyze" ? tr("Analyzing {name}…", { name: sec.title }) : tr("Trash emptied"));
 }
 const pinnedVideoLibs = () => sideEntries().pinned.filter((e) => e.sec && (e.sec.type === "movie" || e.sec.type === "show")).map((e) => e.sec.key);
 
@@ -189,6 +223,7 @@ function card(m, { wide = false, own = false } = {}) {
   const tip = [l1, l2, l3].filter(Boolean).join(" — ");
   return `<div class="card${wide ? " wide" : sq ? " sq" : ""}" data-key="${esc(m.ratingKey)}" data-type="${esc(t)}" title="${esc(tip)}">` +
     `<div class="im"${bg(pic)}>${badge(m)}${progress(m)}<div class="ov"><button class="play" data-play="1" title="${esc(m.viewOffset ? tr("Resume") : tr("Play"))}">${ICON.play}</button>` +
+    (S && S.owned && (VIDEO.has(t) || t === "artist" || t === "album") ? `<button class="edit" data-edit="1" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
     `<button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button></div></div>` +
     `<div class="t">${esc(l1)}</div>${l2 !== "" ? `<div class="s">${esc(l2)}</div>` : ""}${l3 !== "" ? `<div class="s">${esc(l3)}</div>` : ""}</div>`;
 }
@@ -462,7 +497,7 @@ async function libraryPage(key, wanted) {
   const tabs = tabsOf(sec);
   const tab = tabs.some((t) => t[0] === wanted) ? wanted : "rec";
   saveLibChoice(sec.key, { tab });
-  const head = { title: sec.title, sub: S.serverName || "", tabs: tabs.map(([id, label]) => ({ go: `#/lib/${sec.key}/${id}`, label: tr(label), on: id === tab })) };
+  const head = { lib: String(sec.key), actions: String(sec.key), title: sec.title, sub: S.serverName || "", tabs: tabs.map(([id, label]) => ({ go: `#/lib/${sec.key}/${id}`, label: tr(label), on: id === tab })) };
   if (tab === "rec") {
     const hubs = mc(await api(`/hubs/sections/${sec.key}`, { count: 20 })).Hub || [];
     return { head, html: hubs.map((h) => hubHtml(h)).join("") || nothing() };
@@ -613,6 +648,8 @@ async function itemPage(key) {
   const resume = !!m.viewOffset || (show && seen > 0 && seen < leaves) || (season && seen > 0 && seen < leaves);
   const acts = `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="${esc(m.type)}">${ICON.play}${esc(resume ? tr("Resume") : tr("Play"))}</button>` +
     `<button class="ib${isSeen(m) ? " on" : ""}" data-watch="${esc(m.ratingKey)}" title="${esc(isSeen(m) ? tr("Mark as Unwatched") : tr("Mark as Watched"))}">${ICON.checkCircle}</button>` +
+    (S.owned ? `<button class="ib" data-editkey="${esc(m.ratingKey)}" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
+    `<button class="ib" data-sharekey="${esc(m.ratingKey)}" title="${esc(tr("Share…"))}">${ICON.share}</button>` +
     `<button class="ib dots" data-moreof="${esc(m.ratingKey)}" title="${esc(tr("More Actions"))}">${ICON.dotsH}</button></div>`;
   const st = streamsOf(m);
   const media = st.media;
@@ -786,6 +823,18 @@ function itemMenu(m, { inContinue = false, onOwnPage = false } = {}) {
     const ok = await desktop.tvApiSend("PUT", `/library/metadata/${m.ratingKey}/refresh`, {}).then(() => true, () => false);
     toast(ok ? tr("Refreshing metadata…") : tr("Couldn't change this"));
   } });
+  const web = (action) => () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey, action });
+  if (S && S.owned && (video || music)) {
+    rows.push({ l: tr("Analyze"), do: async () => {
+      const ok = await desktop.tvApiSend("PUT", `/library/metadata/${m.ratingKey}/analyze`, {}).then(() => true, () => false);
+      toast(ok ? tr("Analyzing {name}…", { name: m.title || "" }) : tr("Couldn't change this"));
+    } });
+    if (["movie", "show", "artist", "album"].includes(m.type)) rows.push({ l: tr("Fix Match…"), do: web("fixmatch") });
+    if (video) rows.push({ l: tr("Optimize…"), do: web("optimize") });
+  }
+  if (leaf || m.type === "track") rows.push({ l: tr("Save File"), do: async () => { if (!(await desktop.pcSaveFile(m.ratingKey).catch(() => false))) toast(tr("Couldn't save this file")); } });
+  if (S && S.owned && (m.type === "movie" || m.type === "show")) rows.push({ l: tr("Grant Access…"), do: web("grant") });
+  if (video && m.type !== "clip") rows.push({ l: tr("Report Issue…"), do: web("report") });
   if (leaf || m.type === "track") rows.push({ l: tr("Get Info"), do: () => showInfo(m) });
   if (!onOwnPage && m.type !== "track") rows.push({ l: tr("Open"), do: () => openItem(m.ratingKey, m.type) });
   if (video) rows.push({ l: tr("More in Plex Web"), do: () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey }) });
@@ -797,6 +846,7 @@ const openItem = (key, type) => go(type === "collection" ? `#/col/${key}` : type
 // Get Info: the file and its video, sound and subtitle tracks
 async function showInfo(item) {
   const box = $("info");
+  closeInfo();
   box.hidden = false;
   box.innerHTML = `<div class="box"><div class="bh"><span>${esc(item.title || "")}</span><span class="grow"></span><button class="nb" data-closeinfo="1">×</button></div><div class="bb">${loading()}</div></div>`;
   const m = await api(`/library/metadata/${item.ratingKey}`).then(first).catch(() => null);
@@ -818,6 +868,28 @@ async function showInfo(item) {
   box.querySelector(".bb").innerHTML = html || nothing();
 }
 
+// A question before something that can't be taken back: gives true for yes.
+let answer = null;
+function closeInfo(yes = false) {
+  $("info").hidden = true;
+  if (answer) { const a = answer; answer = null; a(!!yes); }
+}
+function confirmBox(title, detail, ok) {
+  closeInfo();
+  $("info").hidden = false;
+  $("info").innerHTML = `<div class="box ask"><div class="bh"><span>${esc(title)}</span></div><div class="bb">${esc(detail)}</div>` +
+    `<div class="bf"><button class="btn" data-closeinfo="1">${esc(tr("Cancel"))}</button><button class="btn primary" data-yes="1">${esc(ok)}</button></div></div>`;
+  return new Promise((resolve) => { answer = resolve; });
+}
+function showShortcuts() {
+  const rows = [["/  ·  Ctrl+F", tr("Search")], ["Backspace  ·  Alt+←", tr("Back")], ["Alt+→", tr("Forward")], ["Home  ·  End", tr("Top / bottom of the page")],
+    ["Page Up  ·  Page Down", tr("Scroll a page")], [tr("Space"), tr("Play / Pause") + " (" + tr("Music") + ")"], ["F11", tr("Full screen")], [tr("Right-click"), tr("More Actions")], ["Esc", tr("Close")]];
+  closeInfo();
+  $("info").hidden = false;
+  $("info").innerHTML = `<div class="box ask"><div class="bh"><span>${esc(tr("Keyboard Shortcuts"))}</span><span class="grow"></span><button class="nb" data-closeinfo="1">×</button></div>` +
+    `<div class="bb"><div class="kv keys">${rows.map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join("")}</div></div></div>`;
+}
+
 // Your account: Switch User (your Plex Home's profiles), the Plex Web page for the rest, Sign Out
 let homeUsers = [];
 const avatar = (u, cls = "av") => `<span class="${cls}"${bg(u.thumb || "")}>${u.thumb ? "" : esc(((u.title || u.name || "?") + "").slice(0, 1).toUpperCase())}</span>`;
@@ -826,9 +898,14 @@ function accountMenu() {
   const r = $("who").getBoundingClientRect();
   openMenu([
     { html: `<div class="mh">${avatar(u)}<span>${esc(u.name || "")}</span></div>` },
+    { l: tr("View Profile"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: `#!/u/${encodeURIComponent(u.name || "")}` }) },
     { l: tr("Account Settings"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/settings/account" }) },
-    { l: tr("Plex Settings"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/settings/web/general" }) },
-    { l: tr("Plex Web page"), do: () => desktop.pcOpenWeb({ kind: "home" }) },
+    { l: tr("Manage Subscription"), do: () => desktop.pcOpenUrl("https://account.plex.tv/payments") },
+    { l: tr("Announcements"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/announcements" }) },
+    { l: tr("Reported Issues"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/reports" }) },
+    { l: tr("Get Plex Apps"), do: () => desktop.pcOpenUrl("https://www.plex.tv/media-server-downloads") },
+    { l: tr("Help"), do: () => desktop.pcOpenUrl("https://support.plex.tv") },
+    { l: tr("Keyboard Shortcuts"), do: showShortcuts },
     { sep: true },
     { l: tr("Switch User"), stay: true, do: usersMenu },
     { l: tr("Sign Out"), do: async () => { if (await desktop.pcSignOut()) { Music.stop(); S = null; } } },
@@ -875,28 +952,33 @@ function drawSide() {
   const h = location.hash;
   const { pinned, more } = sideEntries();
   let pin = ' draggable="true"';   // (the pinned ones move by dragging)
+  const tail = (id) => (reorder && pin ? `<span class="mv" data-mv="-1" data-id="${esc(id)}" title="${esc(tr("Move Up"))}">${ICON.down}</span><span class="mv" data-mv="1" data-id="${esc(id)}" title="${esc(tr("Move Down"))}">${ICON.down}</span>`
+    : `<span class="sm" data-sidemore="${esc(id)}" title="${esc(tr("More Actions"))}">${ICON.dots}</span>`);
   const row = (e) => {
-    if (e.playlists) return `<button class="si${h === "#/playlists" || h.startsWith("#/pl/") ? " on" : ""}" data-side="playlists"${pin} data-go="#/playlists" title="${esc(tr("Playlists"))}"><span class="ic">${ICON.list}</span><span class="lb">${esc(tr("Playlists"))}</span></button>`;
+    if (e.playlists) return `<button class="si${h === "#/playlists" || h.startsWith("#/pl/") ? " on" : ""}" data-side="playlists"${pin} data-go="#/playlists" title="${esc(tr("Playlists"))}"><span class="ic">${ICON.list}</span><span class="lb">${esc(tr("Playlists"))}</span>${tail("playlists")}</button>`;
     const s = e.sec;
     const icon = s.type === "show" ? ICON.show : s.type === "artist" ? ICON.music : s.type === "photo" ? ICON.photo : ICON.movie;
     return s.type === "photo"
-      ? `<button class="si" data-side="${esc(s.key)}"${pin} data-web="library" data-key="${esc(s.key)}" title="${esc(tr("Opens in the Plex Web page"))}"><span class="ic">${icon}</span><span class="lb">${esc(s.title)}</span>${ICON.out}</button>`
-      : `<button class="si${h.startsWith(`#/lib/${s.key}/`) || (curLib && curLib === String(s.key)) ? " on" : ""}" data-side="${esc(s.key)}"${pin} data-go="#/lib/${esc(s.key)}/${esc(libChoice(s.key).tab || "rec")}" title="${esc(s.title)}"><span class="ic">${icon}</span><span class="lb">${esc(s.title)}</span></button>`;
+      ? `<button class="si" data-side="${esc(s.key)}"${pin} data-web="library" data-key="${esc(s.key)}" title="${esc(tr("Opens in the Plex Web page"))}"><span class="ic">${icon}</span><span class="lb">${esc(s.title)}</span>${ICON.out}${tail(s.key)}</button>`
+      : `<button class="si${h.startsWith(`#/lib/${s.key}/`) || (curLib && curLib === String(s.key)) ? " on" : ""}" data-side="${esc(s.key)}"${pin} data-go="#/lib/${esc(s.key)}/${esc(libChoice(s.key).tab || "rec")}" title="${esc(s.title)}"><span class="ic">${icon}</span><span class="lb">${esc(s.title)}</span>${tail(s.key)}</button>`;
   };
   $("sideNav").innerHTML =
+    (reorder ? `<button class="si done" id="sideDone"><span class="ic">${ICON.check}</span><span class="lb">${esc(tr("Done"))}</span></button>` : "") +
     `<button class="si${!/^#\/(lib|item|col|playlists|pl|search)(\/|$)/.test(h) ? " on" : ""}" data-go="#/home" title="${esc(tr("Home"))}"><span class="ic">${ICON.home}</span><span class="lb">${esc(tr("Home"))}</span></button>` +
     pinned.map(row).join("") + ((pin = ""), "") +
     (more.length ? `<button class="si${moreOpen ? " open" : ""}" id="sideMore" title="${esc(tr("More"))}"><span class="ic">${ICON.dotsH.replace("<svg", '<svg style="fill:currentColor;stroke:none"')}</span><span class="lb">${esc(tr("More"))}</span>${ICON.chev}</button>` + (moreOpen ? more.map(row).join("") : "") : "");
 }
 function drawNav() {
   const u = (S && S.user) || {};
+  $("navActivity").hidden = !(S && S.owned);
   $("who").innerHTML = `${avatar({ thumb: u.thumb, name: u.name })}${ICON.down}`;
   const nav = window.navigation;
   $("navBack").disabled = nav ? !nav.canGoBack : false;
   $("navFwd").disabled = nav ? !nav.canGoForward : false;
 }
-function setHead({ title = "", sub = "", go: to = "", tabs = [] } = {}) {
-  $("headL").innerHTML = title ? `<span class="ht"><a${to ? ` data-go="${esc(to)}"` : ""}>${esc(title)}</a>${sub ? `<small>${esc(sub)}</small>` : ""}</span>` : "";
+function setHead({ title = "", sub = "", go: to = "", tabs = [], actions = "" } = {}) {
+  $("headL").innerHTML = title ? `<span class="ht"><a${to ? ` data-go="${esc(to)}"` : ""}>${esc(title)}</a>${sub ? `<small>${esc(sub)}</small>` : ""}</span>` +
+    (actions ? `<button class="hb" data-sidemore="${esc(actions)}" title="${esc(tr("More Actions"))}">${ICON.dots}</button>` : "") : "";
   $("headTabs").innerHTML = tabs.map((t) => `<button class="tab${t.on ? " on" : ""}" data-go="${esc(t.go)}">${esc(t.label)}</button>`).join("");
 }
 // The posters' size (the slider top right), kept on this PC
@@ -912,7 +994,7 @@ let shown = "";
 async function route({ keepScroll = false } = {}) {
   const my = ++navToken;
   closeMenus();
-  $("info").hidden = true;
+  closeInfo();
   const hash = /^#\/(home|lib|item|col|playlists|pl|search)(\/|$)/.test(location.hash) ? location.hash : "#/home";
   if (shown && shown !== hash) scrollAt.set(shown, main.scrollTop);
   const back = keepScroll ? main.scrollTop : scrollAt.get(hash) || 0;
@@ -1006,7 +1088,17 @@ document.addEventListener("click", (e) => {
     if (grid) { saveLibChoice(grid.sec.key, pick.dataset.pick === "sort" ? { sort: opt.dataset.v } : { unwatched: opt.dataset.v === "1" }); scrollAt.delete(location.hash); main.scrollTop = 0; route(); }
     return;
   }
-  if (t.closest("[data-closeinfo]") || t === $("info")) { $("info").hidden = true; return; }
+  if (t.closest("[data-yes]")) { closeInfo(true); return; }
+  if (t.closest("[data-closeinfo]") || t === $("info")) { closeInfo(); return; }
+  // the sidebar: Done and the arrows while reordering, a library's ⋮
+  if (t.closest("#sideDone")) { setReorder(false); return; }
+  const mv = t.closest("[data-mv]");
+  if (mv) { moveSide(mv.dataset.id, Number(mv.dataset.mv)); return; }
+  const sm = t.closest("[data-sidemore]");
+  if (sm) { const r = sm.getBoundingClientRect(); e.stopPropagation(); sideMenu(sm.dataset.sidemore, r.left, r.bottom + 2); return; }
+  if (reorder && t.closest("#sideNav [data-side]")) return;   // (not a place to go while its order is being set)
+  const ed = t.closest("[data-editkey], [data-sharekey]");
+  if (ed) { desktop.pcOpenWeb({ kind: "item", key: ed.dataset.editkey || ed.dataset.sharekey, action: ed.dataset.editkey ? "edit" : "share" }); return; }
   if (t.closest("#retry")) { S = null; route(); return; }
   if (t.closest("#sideMore")) { moreOpen = !moreOpen; drawSide(); return; }
   const web = t.closest("[data-web]");
@@ -1028,6 +1120,7 @@ document.addEventListener("click", (e) => {
   const c = t.closest(".card[data-key]");
   if (c) {
     if (t.closest("[data-more]")) { const r = t.closest("[data-more]").getBoundingClientRect(); cardMenu(c, r.left, r.bottom); return; }
+    if (t.closest("[data-edit]")) { desktop.pcOpenWeb({ kind: "item", key: c.dataset.key, action: "edit" }); return; }
     if (t.closest("[data-play]") || c.dataset.type === "track") { playKey(c.dataset.key, c.dataset.type); return; }
     openItem(c.dataset.key, c.dataset.type);
   }
@@ -1085,6 +1178,15 @@ $("navBack").addEventListener("click", () => history.back());
 $("navFwd").addEventListener("click", () => history.forward());
 $("navMenu").addEventListener("click", () => { const on = document.body.classList.toggle("narrow"); try { localStorage.setItem("ppd-pc-narrow", on ? "1" : ""); } catch {} fitRows(); gridVisible(); });
 $("navWeb").addEventListener("click", () => desktop.pcOpenWeb({ kind: "home" }));
+$("navFull").addEventListener("click", () => desktop.pcFullscreen());
+// Activity, like Plex's: your server and its Dashboard (what's playing, what it's doing)
+$("navActivity").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!S) return;
+  const r = $("navActivity").getBoundingClientRect();
+  openMenu([{ html: `<div class="mt">${esc(S.serverName || "")}</div>` },
+    { l: tr("Dashboard"), do: () => desktop.pcOpenWeb({ kind: "hash", hash: `#!/settings/server/${S.machineId}/status/server-dashboard` }) }], r.right, r.bottom + 4, { right: true });
+});
 $("navSettings").addEventListener("click", () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/settings/web/general" }));
 $("who").addEventListener("click", (e) => { e.stopPropagation(); if (!$("menu").hidden && menuRows.length && menuRows[0].html && menuRows[0].html.includes("mh")) closeMenus(); else accountMenu(); });
 $("size").addEventListener("input", () => setCardSize($("size").value, true));
@@ -1105,7 +1207,8 @@ $("searchClear").addEventListener("click", () => { $("search").value = ""; $("se
 addEventListener("keydown", (e) => {
   const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
   if (e.key === "Escape") {
-    if (!$("info").hidden) { $("info").hidden = true; return; }
+    if (!$("info").hidden) { closeInfo(); return; }
+    if (reorder && $("menu").hidden) { setReorder(false); return; }
     if (!$("menu").hidden || document.querySelector(".pick.open")) { closeMenus(); return; }
     if (typing) { e.target.blur(); main.focus(); return; }
   }
@@ -1134,6 +1237,7 @@ desktop.onPc("pc:play-failed", () => toast(tr("The built-in player couldn't play
 
 $("navMenu").innerHTML = ICON.menu; $("navBack").innerHTML = ICON.back; $("navFwd").innerHTML = ICON.fwd;
 $("navWeb").innerHTML = ICON.web; $("navSettings").innerHTML = ICON.wrench;
+$("navFull").innerHTML = ICON.full; $("navActivity").innerHTML = ICON.pulse;
 document.querySelector("#searchBox .ic").innerHTML = ICON.search;
 try { if (localStorage.getItem("ppd-pc-narrow")) document.body.classList.add("narrow"); } catch {}
 try { setCardSize(localStorage.getItem("ppd-pc-card") || 165, false); } catch { setCardSize(165, false); }

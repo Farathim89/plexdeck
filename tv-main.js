@@ -328,9 +328,11 @@ function openWeb(what = {}) {
   peek = true;
   plexHash(hash);
   syncPc({ focus: true });
-  // Watch Together… / Share… are Plex's own (its friends, its rooms): its page presses the button.
-  if (what.kind === "item" && hash !== "#!/" && (what.action === "together" || what.action === "share")) {
-    d.plexContents().send("plex:preplay-action", { action: what.action, key: String(what.key) });
+  // What is Plex's own to do (its friends and rooms, its dialogs to edit, match, optimize, share
+  // a library…): its page opens with that dialog up.
+  const ACTIONS = { item: ["together", "share", "edit", "fixmatch", "optimize", "grant", "report"], library: ["grant", "edit", "delete"] };
+  if (hash !== "#!/" && ACTIONS[what.kind] && ACTIONS[what.kind].includes(what.action)) {
+    d.plexContents().send("plex:page-action", { kind: what.kind, action: what.action, key: String(what.key) });
   }
 }
 function closeWeb({ home = false } = {}) {
@@ -444,8 +446,10 @@ function init(deps) {
       ["PUT", /^\/actions\/removeFromContinueWatching$/],
       // …and downloading subtitles the server found (the player's Search for subtitles)
       ["PUT", /^\/library\/metadata\/\d+\/subtitles$/],
-      // …and Refresh Metadata of one title (PC mode's More Actions menu; the server's owner only)
-      ["PUT", /^\/library\/metadata\/\d+\/refresh$/]];
+      // …and what PC mode's menus offer the server's owner, like Plex's: Refresh Metadata and
+      // Analyze of one title; Analyze and Empty Trash of a library. (Scan Library Files and
+      // Refresh All Metadata are plain requests: /library/sections/<n>/refresh.)
+      ["PUT", /^\/library\/metadata\/\d+\/(refresh|analyze)$/], ["PUT", /^\/library\/sections\/\d+\/(analyze|emptyTrash)$/]];
     const m = ALLOW.some(([mm, re]) => mm === method && re.test(p)) ? method : "GET";
     const build = (s) => {
       const url = new URL(s.uri + p);
@@ -720,6 +724,23 @@ function init(deps) {
     } catch { return false; }
   });
   ipcMain.on("pc:open-web", (e, what) => { if (fromPc(e)) openWeb(what || {}); });
+  // Plex's own web pages (your subscription, its apps, its help): in your browser
+  ipcMain.on("pc:open-url", (e, url) => {
+    if (fromPc(e) && typeof url === "string" && /^https:\/\/(account|www|support)\.plex\.tv(\/|\?|$)/.test(url)) openInBrowser(url);
+  });
+  ipcMain.on("pc:fullscreen", (e) => { if (fromPc(e)) d.toggleFullScreen(); });
+  // Save File, like Plex: the title's file as it is on the server, to where you choose.
+  ipcMain.handle("pc:save-file", async (e, key) => {
+    if (!fromPc(e) || !/^\d+$/.test(String(key))) return false;
+    try {
+      const s = await getSession();
+      const meta = (((await fetchJson(`${s.uri}/library/metadata/${key}`, s.token, 15000)).MediaContainer || {}).Metadata || [])[0];
+      const part = meta && meta.Media && meta.Media[0] && meta.Media[0].Part && meta.Media[0].Part[0];
+      if (!part || !part.key) return false;
+      pcView.webContents.downloadURL(`${s.uri}${part.key}?download=1`, { headers: { "X-Plex-Token": s.token } });
+      return true;
+    } catch { return false; }
+  });
   // The sidebar as Plex Web has it (your pinned libraries, in your order) — only while PC mode's
   // pages are the same Plex user as Plex Web (no other profile picked in PlexDeck).
   ipcMain.handle("pc:web-sidebar", async (e) => {

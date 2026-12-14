@@ -51,8 +51,8 @@ if (PORTABLE_DIR) {
 }
 
 // Only one copy at a time — launching it again focuses the open one.
-// "PlexDeck.exe --quit" quits the open one for real, like the tray's Quit (a TV front end closing it:
-// its ✕ only hides PlexDeck to the tray); with none open it just ends.
+// "PlexDeck.exe --quit" quits the open one, like its ✕ and the tray's Quit (for a TV front end
+// closing it); with none open it just ends.
 const quitOnly = process.argv.includes("--quit");
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock || quitOnly) app.quit();
@@ -468,12 +468,18 @@ async function showTrayMenu() {
   );
   tray.popUpContextMenu(Menu.buildFromTemplate(items));
 }
+function removeTray() {
+  if (!tray) return;
+  try { if (!tray.isDestroyed()) tray.destroy(); } catch {}
+  tray = null;
+}
 function createTray() {
   tray = new Tray(ICON);
   tray.setToolTip("PlexDeck");
   tray.on("click", showWindow);
   tray.on("right-click", showTrayMenu);
   setInterval(updateTrayTooltip, 5000);   // keep "now playing" in the tooltip current
+  app.on("will-quit", removeTray);   // (every way out: ✕, App → Exit, the tray's Quit, --quit)
 }
 function toggleDevTools() {
   const c = settingsView ? settingsView.webContents : wc();
@@ -574,7 +580,13 @@ function createWindow() {
   // Settings → Minimise to the tray (off by default) it goes to the tray instead: no taskbar button.
   win.on("close", () => {
     saveWindowState();
+    // ✕ ends PlexDeck, all of it: its tray icon goes at once (Windows otherwise leaves the icon
+    // there until the pointer passes over it, which reads as "it went to the tray")…
+    removeTray();
     if (!isQuitting) app.quit();   // (also with another window of ours open: Settings, the track tool)
+    // …and should anything hold the quit up (the screen being put back, a window that won't
+    // close), it ends anyway.
+    setTimeout(() => app.exit(0), 8000);
   });
   win.on("minimize", () => {
     if (isQuitting || !config.minimizeToTray || !tray) return;
@@ -1489,6 +1501,7 @@ app.whenReady().then(() => {
     log: (msg) => mpv.log(msg),   // (the player log, player-log.txt in the settings folder)
     box: (o) => appDialog.box(o),   // (a message in PlexDeck's own look)
     playNative: (item) => mpv.playFromApp(item),   // (PC mode's own pages: straight into the built-in player)
+    toggleFullScreen,
     win: () => win,
     plexContents: () => wc(),
     titlebar: () => win.webContents,
@@ -1550,6 +1563,6 @@ app.whenReady().then(() => {
   });
 });
 
-// A real quit (App → Exit, tray → Quit, Windows shutting down) closes instead of hiding.
+// Quitting (✕, App → Exit, tray → Quit, Windows shutting down)
 app.on("before-quit", () => { isQuitting = true; });
 app.on("window-all-closed", () => app.quit());
