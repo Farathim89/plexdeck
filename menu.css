@@ -1,0 +1,39 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* PlexDeck's own menus (appmenu.js): black rounded panels like the player's menus, a white pill
+   under the pointer, the theme's colour for ticks and chosen values. */
+:root { --fg: #e5e5e5; --accent: #e5a00d; --panel: #0b0b0b; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; forced-color-adjust: none;
+  font-family: "Segoe UI", system-ui, sans-serif; font-size: 13px; color: var(--fg); cursor: default; }
+#menus { position: fixed; inset: 0; }
+
+.menu { position: absolute; min-width: 230px; max-width: 420px; padding: 6px; border-radius: 12px; background: var(--panel);
+  border: 1px solid rgba(255,255,255,.14); box-shadow: 0 14px 40px rgba(0,0,0,.65); overflow-y: auto; overflow-x: hidden;
+  scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.25) transparent; animation: in .09s ease-out; }
+@keyframes in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+
+.mi { display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 4px 10px 4px 8px; border-radius: 8px; white-space: nowrap; }
+.mi .chk { flex: none; width: 16px; height: 16px; display: grid; place-items: center; }
+.mi .l { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mi .r { flex: none; max-width: 190px; overflow: hidden; text-overflow: ellipsis; margin-left: 18px; font-size: 12px; opacity: .6; }
+.mi .arrow { flex: none; width: 8px; height: 8px; margin-left: -2px; border-right: 1.6px solid currentColor; border-top: 1.6px solid currentColor;
+  transform: rotate(45deg); opacity: .65; }
+.menu.plain .mi { padding-left: 12px; }
+.menu.plain .mi .chk { display: none; }
+.mi.off { opacity: .45; }
+.mi.info { opacity: 1; }
+.mi.info .l { opacity: .6; }
+.mi.info .r { opacity: .9; font-size: 13px; }
+.mi.sel, .mi.open { background: #fff; color: #111; }
+.mi.open:not(.sel) { background: rgba(255,255,255,.14); color: var(--fg); }
+
+/* a switch that is on: a tick; the chosen one of several: a dot (the theme's colour) */
+.mi.check.on .chk::before { content: ""; width: 9px; height: 5px; margin-top: -3px; border-left: 2px solid var(--accent); border-bottom: 2px solid var(--accent); transform: rotate(-45deg); }
+.mi.radio .chk::before { content: ""; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.4); }
+.mi.radio.on .chk::before { background: radial-gradient(circle, var(--accent) 0 3.2px, transparent 4px); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.7); }
+.mi.sel.check.on .chk::before { border-color: #111; }
+.mi.sel.radio .chk::before { box-shadow: inset 0 0 0 1.5px rgba(0,0,0,.45); }
+.mi.sel.radio.on .chk::before { background: radial-gradient(circle, #111 0 3.2px, transparent 4px); box-shadow: inset 0 0 0 1.5px rgba(0,0,0,.6); }
+
+.sep { height: 1px; margin: 5px 8px; background: rgba(255,255,255,.12); }
+.head { padding: 8px 10px 3px 12px; font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; color: var(--accent); }

@@ -24,6 +24,7 @@ const tr = i18n.t;
 const N_ = (s) => s;   // marks a text that is translated later, where it is shown
 const tv = require("./tv-main");
 const mpv = require("./mpv-main");
+const appMenu = require("./appmenu");
 
 // Settings folder: next to the .exe for the portable build (plexdeck-data), %APPDATA%\PlexDeck when installed.
 // Portable = the folder version (PlexDeck.exe with no uninstaller next to it — everything,
@@ -260,10 +261,11 @@ function navigate(direction, contents) {
   if (direction > 0 && h.canGoForward()) h.goForward();
 }
 // Plex's own settings (quality, subtitles, audio language, auto-play next…).
-function openPlexSettings() {
+function openPlexSettings(hash) {
+  if (typeof hash !== "string" || !/^#!\/settings\//.test(hash)) hash = "#!/settings/web/general";
   closeSettings();
   const base = plexUrl().replace(/#.*$/, "");
-  wc().loadURL(`${base}#!/settings/web/general`);
+  wc().loadURL(`${base}${hash}`);
 }
 
 // ---- page styles -----------------------------------------------------------
@@ -584,7 +586,7 @@ function createWindow() {
   // Clicking the title bar (PC / TV, Auto, the menus) mustn't keep the focus there: the
   // controller only works in the page that has focus.
   win.webContents.on("focus", () => setTimeout(() => { if (win.isFocused()) focusInUse(); }, 0));
-  win.on("blur", () => win.webContents.send("titlebar:focus", false));
+  win.on("blur", () => { if (!appMenu.isOpen()) win.webContents.send("titlebar:focus", false); });   // (not for our own menu)
 
   // Plex, under the title bar. backgroundThrottling off: music keeps playing
   // smoothly and progress keeps syncing while the window is minimised.
@@ -1126,8 +1128,139 @@ function signInBrowserMenu() {
     ...b.list.map((name) => ({ label: name, type: "checkbox", checked: b.chosen === name, click: () => tv.setSignInBrowser(name) })),
   ] }];
 }
-function buildMenu() {
-  return Menu.buildFromTemplate([
+
+// ---- Settings as a menu ------------------------------------------------------------------
+// TV mode's Settings (the same groups, names and choices), in the title bar: switches tick, a
+// choice opens its list with the one in use marked. All of them are the settings of the
+// PlexDeck settings window.
+const secsText = (v) => (v === 0 ? tr("at once") : v === 1 ? tr("1 second") : tr("{n} seconds", { n: v }));
+const pctText = (n) => `${Math.round(n * 100)} %`;
+const SET_LANGS = ["Any", "English", "Japanese", "Swedish", "German", "French", "Spanish", "Italian", "Korean", "Chinese"];
+const THEME_LEVELS = [{ v: 15, l: N_("Quiet") }, { v: 30, l: N_("Medium") }, { v: 50, l: N_("High") }, { v: 80, l: N_("Loud") }];
+function speakersText(a) { return a ? [a.layout, a.device].filter(Boolean).join(" · ") : tr("Unknown"); }
+function settingsMenu() {
+  const same = (a, b) => a === b || (a != null && b != null && String(a) === String(b));
+  const toggle = (label, key) => ({ label, type: "checkbox", checked: !!config[key], click: (item) => setSetting(key, item.checked) });
+  // a choice: its list, the one in use marked; a value of your own (set in the settings window) gets a line too
+  const choice = (label, key, options, { fmt = null, close = false } = {}) => {
+    const cur = config[key];
+    let opts = options;
+    if (fmt && cur != null && !options.some((o) => same(o.v, cur))) opts = [...options, { v: cur, l: fmt(cur) }].sort((a, b) => a.v - b.v);
+    const now = opts.find((o) => same(o.v, cur));
+    return { label, value: now ? now.l : "", submenu: opts.map((o) => ({ label: o.l, type: "radio", checked: same(o.v, cur), close, click: () => setSetting(key, o.v) })) };
+  };
+  const nums = (list, fmt) => list.map((n) => ({ v: n, l: fmt(n) }));
+  const range = (from, to, by, fmt) => { const o = []; for (let n = from; n <= to; n += by) o.push({ v: n, l: fmt(n) }); return o; };
+  const percent = (n) => `${n} %`;
+  const offOr = (fmt) => (n) => (n ? fmt(n) : tr("Off"));
+  const skip = [{ v: false, l: tr("Manual") }, { v: true, l: tr("Automatic") }];
+  const sizes = nums([0.85, 1, 1.15, 1.3, 1.5], pctText);
+  return [
+    { label: tr("Account"), submenu: [
+      choice(tr("Language"), "language", [{ v: "", l: tr("Automatic (like Windows)") }, ...i18n.languages().map((l) => ({ v: l.code, l: l.name }))], { close: true }),
+      toggle(tr("Ask Who's Watching at Start"), "askUserAtStart"),
+      { type: "separator" },
+      { label: tr("Plex Account Settings"), click: () => openPlexSettings("#!/settings/account") },
+    ] },
+    { label: tr("Experience"), submenu: [
+      choice(tr("Theme"), "theme", Object.entries(THEMES).map(([id, t]) => ({ v: id, l: tr(t.label) })), { close: true }),
+      choice(tr("Interface Size"), "tvTextSize", sizes, { fmt: pctText }),
+      choice(tr("Text Size"), "tvFontSize", sizes, { fmt: pctText }),
+      choice(tr("Card Size"), "tvCardSize", nums([0.8, 0.9, 1, 1.15, 1.3], pctText), { fmt: pctText }),
+      choice(tr("Title Style"), "heroTitle", [{ v: "logo", l: tr("Logo artwork") }, { v: "text", l: tr("Text") }]),
+      toggle(tr("Theme Music"), "themeMusic"),
+      choice(tr("Theme Music Volume"), "themeVolume", THEME_LEVELS.map((x) => ({ v: x.v, l: tr(x.l) })), { fmt: percent }),
+      toggle(tr("Music Visualiser"), "musicVisualiser"),
+      { type: "separator" },
+      choice(tr("Start In"), "startMode", [{ v: "last", l: tr("The mode I used last") }, { v: "pc", l: tr("PC mode") }, { v: "tv", l: tr("TV mode") }]),
+      toggle(tr("Switch Mode by Itself"), "autoMode"),
+    ] },
+    { label: tr("Screensaver"), submenu: [
+      choice(tr("Start After"), "screensaver", nums([0, 2, 5, 10, 20], (n) => (n ? tr("{n} minutes", { n }) : tr("Never"))), { fmt: (n) => tr("{n} minutes", { n }) }),
+      choice(tr("Show"), "saverArt", [{ v: "art", l: tr("Backgrounds") }, { v: "poster", l: tr("Cover art") }, { v: "mix", l: tr("Both, in turn") }]),
+      choice(tr("Clock Outline"), "saverOutline", [{ v: "off", l: tr("Off") }, { v: "thin", l: tr("Thin") }, { v: "medium", l: tr("Medium") }, { v: "thick", l: tr("Thick") }]),
+      choice(tr("Next Picture After"), "saverSecs", nums([6, 8, 12, 20, 30, 60], secsText), { fmt: secsText }),
+      choice(tr("Dim"), "saverDim", range(0, 80, 10, percent), { fmt: percent }),
+    ] },
+    { label: tr("Player Experience"), submenu: [
+      toggle(tr("Auto Play"), "autoPlay"),
+      choice(tr("Auto Play Countdown"), "autoPlayCountdown", nums([2, 5, 10, 15, 20, 30], secsText), { fmt: secsText }),
+      choice(tr("Show Up Next"), "upNextAt", [{ v: "credits", l: tr("At the credits") }, { v: "end", l: tr("At the end") }]),
+      toggle(tr("Specials in Airing Order"), "specialsInOrder"),
+      choice(tr("Passout Protection"), "passoutHours", [{ v: 0, l: tr("Off") }, ...[1, 2, 3, 4].map((n) => ({ v: n, l: n === 1 ? tr("After 1 hour") : tr("After {n} hours", { n }) }))]),
+      choice(tr("Rewind Video on Resume"), "rewindOnResume", [{ v: 0, l: tr("None") }, ...nums([2, 5, 10, 15, 30], secsText)], { fmt: secsText }),
+      { type: "separator" },
+      choice(tr("Skip Intros"), "autoSkipIntro", skip),
+      choice(tr("Skip Intros After"), "skipIntroDelay", nums([0, 2, 5, 10, 15, 20, 30], secsText), { fmt: secsText }),
+      choice(tr("Skip Credits"), "autoSkipCredits", skip),
+      choice(tr("Skip Credits After"), "skipCreditsDelay", nums([0, 2, 5, 10, 15, 20, 30], secsText), { fmt: secsText }),
+      { type: "separator" },
+      choice(tr("Seek Back Time"), "jumpBack", nums([2, 5, 10, 15, 20, 30, 45, 60, 90, 120], secsText), { fmt: secsText }),
+      choice(tr("Seek Forward Time"), "jumpForward", nums([2, 5, 10, 15, 20, 30, 45, 60, 90, 120], secsText), { fmt: secsText }),
+      { type: "separator" },
+      choice(tr("PC mode player"), "pcPlayerEngine", [{ v: "mpv", l: tr("Native (mpv)") }, { v: "plex", l: tr("Plex's own player") }]),
+      choice(tr("TV mode player"), "playerEngine", [{ v: "mpv", l: tr("Native (mpv)") }, { v: "builtin", l: tr("Built-in") }]),
+    ] },
+    { label: tr("Video & Audio"),
+      // what the sound device gets (asked from the player when this opens, like TV mode does)
+      onOpen: () => mpv.speakers().then((a) => appMenu.setValue("speakers", speakersText(a))).catch(() => appMenu.setValue("speakers", tr("Unknown"))),
+      submenu: [
+      { type: "header", label: tr("Video") },
+      toggle(tr("HDR"), "hdr"),
+      toggle(tr("Refresh Rate Switching"), "matchRefresh"),
+      toggle(tr("Full Resolution for Videos"), "videoNativeRes"),
+      toggle(tr("HDR Switching"), "autoHdr"),
+      toggle(tr("RTX Super Resolution"), "rtxUpscale"),
+      toggle(tr("RTX Video HDR"), "rtxHdr"),
+      choice(tr("Hardware Decoding"), "hwDecode", [{ v: "auto", l: tr("Automatic") }, { v: "d3d11", l: "Direct3D 11" }, { v: "off", l: tr("Software") }]),
+      choice(tr("Dim"), "playerDim", range(0, 80, 10, offOr(percent)), { fmt: percent }),
+      { type: "header", label: tr("Audio") },
+      choice(tr("Passthrough"), "passthrough", [{ v: "off", l: tr("Off") }, { v: "dolby-dts", l: "Dolby Digital / DTS" }, { v: "all", l: tr("All (TrueHD, Atmos, DTS-HD)") }]),
+      choice(tr("Audio Channels"), "audioChannels", [{ v: "auto", l: tr("Automatic") }, { v: "stereo", l: tr("Stereo") },
+        { v: "5.1", l: tr("Up to {layout}", { layout: "5.1" }) }, { v: "7.1", l: tr("Up to {layout}", { layout: "7.1" }) }]),
+      { label: tr("Speakers"), value: mpv.speakersNow() ? speakersText(mpv.speakersNow()) : "…", enabled: false, ref: "speakers" },
+      choice(tr("Volume"), "defaultVolume", range(0, 100, 10, (n) => `${n}%`), { fmt: (n) => `${n}%` }),
+      choice(tr("Audio Language"), "preferredAudioLang", SET_LANGS.map((x) => ({ v: x, l: tr(x) }))),
+    ] },
+    { label: tr("Subtitles"), submenu: [
+      choice(tr("Subtitle Color"), "subColor", ["White", "Yellow", "Cyan", "Green", "Gray"].map((x) => ({ v: x, l: tr(x) }))),
+      choice(tr("Subtitle Position"), "subPosition", [{ v: "Bottom", l: tr("Bottom") }, { v: "Raised", l: tr("Raised") }]),
+      choice(tr("Subtitle Size"), "subSize", ["Small", "Normal", "Large", "Huge"].map((x) => ({ v: x, l: tr(x) }))),
+      toggle(tr("Subtitle Background"), "subBackground"),
+      toggle(tr("Subtitles Automatically"), "autoSubtitles"),
+      choice(tr("Subtitle Language"), "preferredSubtitleLang", SET_LANGS.slice(1).map((x) => ({ v: x, l: tr(x) }))),
+      toggle(tr("Prefer Subtitles Without SDH"), "preferNonSdh"),
+    ] },
+    { label: tr("Key Bindings"), click: () => openSettings("settings.html", { pane: "controls" }) },
+    { label: tr("Advanced"), submenu: [
+      choice(tr("What PlexDeck Shows"), "source", [{ v: "app", l: tr("Everything Plex has") }, { v: "server", l: tr("Just my server") }], { close: true }),
+      toggle(tr("Game Controller"), "controller"),
+      toggle(tr("Start Maximised"), "startMaximized"),
+      toggle(tr("Minimise to the Tray"), "minimizeToTray"),
+      {
+        label: app.isPackaged ? tr("Start with Windows") : tr("Start with Windows (installed app only)"),
+        type: "checkbox", enabled: app.isPackaged, checked: !!config.startWithWindows,
+        click: (item) => setSetting("startWithWindows", item.checked),
+      },
+      {
+        label: tr("Check for updates automatically"), type: "checkbox", checked: autoUpdateCheck(),
+        click: (item) => { config = { ...config, updateCheck: item.checked }; writeJson(dataFile("config.json"), config); if (item.checked) checkForUpdates(false); },
+      },
+      { type: "separator" },
+      { label: tr("Plex Web Settings"), click: () => openPlexSettings() },
+    ] },
+    { type: "separator" },
+    { label: tr("All PlexDeck Settings"), ...shortcut("Ctrl+,"), click: () => openSettings() },
+    { label: tr("About"), submenu: [
+      { label: tr("Version"), value: app.getVersion(), enabled: false },
+      { label: tr("Check for updates…"), click: () => checkForUpdates(true) },
+      { label: tr("About PlexDeck"), click: showAbout },
+    ] },
+  ];
+}
+
+function menuTemplate() {
+  return [
     {
       label: tr("App"),
       submenu: [
@@ -1138,20 +1271,7 @@ function buildMenu() {
         { label: tr("Plex settings…"), click: openPlexSettings },
         { label: tr("Audio & subtitle tool…"), click: () => openTrackTool() },
         { type: "separator" },
-        {
-          label: tr("Check for updates automatically"), type: "checkbox", checked: autoUpdateCheck(),
-          click: (item) => { config = { ...config, updateCheck: item.checked }; writeJson(dataFile("config.json"), config); if (item.checked) checkForUpdates(false); },
-        },
-        {
-          label: tr("Minimise to the tray"), type: "checkbox", checked: !!config.minimizeToTray,
-          click: (item) => setSetting("minimizeToTray", item.checked),
-        },
-        {
-          label: app.isPackaged ? tr("Start with Windows") : tr("Start with Windows (installed app only)"),
-          type: "checkbox", enabled: app.isPackaged, checked: !!config.startWithWindows,
-          click: (item) => setSetting("startWithWindows", item.checked),
-        },
-        { type: "separator" },
+        { label: tr("Check for updates…"), click: () => checkForUpdates(true) },
         { label: tr("Reload"), ...shortcut("F5"), click: () => wc().reload() },
         { type: "separator" },
         { label: tr("Exit"), click: () => app.quit() },
@@ -1177,10 +1297,9 @@ function buildMenu() {
         { label: tr("Normal size"), ...shortcut("Ctrl+0"), click: () => zoom(0) },
         { type: "separator" },
         {
-          // Ticks, not radio buttons (Windows ticks the first item of each radio group).
-          label: tr("Theme"),
+          label: tr("Theme"), value: tr(theme().label),
           submenu: Object.entries(THEMES).map(([id, t]) => ({
-            label: tr(t.label), type: "checkbox", checked: themeId() === id, click: () => setSetting("theme", id),
+            label: tr(t.label), type: "radio", checked: themeId() === id, close: true, click: () => setSetting("theme", id),
           })),
         },
         { type: "separator" },
@@ -1195,6 +1314,7 @@ function buildMenu() {
         { label: tr("Home"), ...shortcut("Alt+Home"), click: goHome },
       ],
     },
+    { label: tr("Settings"), submenu: settingsMenu() },
     {
       label: tr("Help"),
       submenu: [
@@ -1210,7 +1330,7 @@ function buildMenu() {
         { label: tr("About PlexDeck"), click: showAbout },
       ],
     },
-  ]);
+  ];
 }
 
 // Only grant the browser permissions Plex actually needs.
@@ -1226,12 +1346,14 @@ const fromLocalPage = (e) => { try { return e.senderFrame.url.startsWith("file:"
 const fromPlexPage = (e) => { try { return isPlexUrl(e.senderFrame.url); } catch { return false; } };
 
 ipcMain.handle("titlebar:get-title", (e) => (fromLocalPage(e) ? win.getTitle() : ""));
-ipcMain.handle("titlebar:menu", (e, { index, x, y } = {}) => new Promise((resolve) => {
-  if (!fromLocalPage(e)) return resolve();
-  const item = buildMenu().items[index];
-  if (!item || !item.submenu) return resolve();
-  item.submenu.popup({ window: win, x: Math.round(x), y: Math.round(y), callback: () => resolve() });
-}));
+// A title-bar menu: PlexDeck's own (appmenu.js), its left edge under the button. Ends when it closes.
+ipcMain.handle("titlebar:menu", (e, { index, x } = {}) => {
+  if (!fromLocalPage(e) || !win) return null;
+  const item = menuTemplate()[index];
+  if (!item || !item.submenu) return null;
+  return appMenu.open(item.submenu, Number(x) || 0);
+});
+ipcMain.on("titlebar:menu-close", (e) => { if (fromLocalPage(e)) appMenu.close(); });
 ipcMain.on("titlebar:settings", (e) => { if (fromLocalPage(e)) (settingsView ? closeSettings() : openSettings()); });
 ipcMain.on("titlebar:nav", (e, dir) => { if (fromLocalPage(e)) navigate(dir === -1 ? -1 : 1); });
 
@@ -1339,6 +1461,19 @@ app.whenReady().then(() => {
     if (!startHidden && process.argv.includes("--tv")) tv.setMode("tv", { remember: false });
     sendUpdateToTitleBar();
     tv.checkSignedIn();
+  });
+  appMenu.init({
+    win: () => win,
+    preload: PRELOAD,
+    titleHeight: () => TITLE_H,
+    theme: () => ({ fg: theme().fg, accent: theme().accent, panel: theme().menu || "#0b0b0b" }),
+    // under the title bar, over everything else of ours
+    bounds: () => {
+      const b = win.getContentBounds();
+      const top = win.isFullScreen() ? 0 : TITLE_H;
+      return { x: b.x, y: b.y + top, width: b.width, height: Math.max(0, b.height - top) };
+    },
+    closed: () => { if (win && !win.isDestroyed()) win.webContents.send("titlebar:focus", win.isFocused()); },
   });
   mpv.init({
     config: () => config,

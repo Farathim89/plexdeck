@@ -12,17 +12,29 @@ document.getElementById("back").addEventListener("click", () => desktop.nav(-1))
 document.getElementById("forward").addEventListener("click", () => desktop.nav(1));
 document.getElementById("settings").addEventListener("click", () => desktop.toggleSettings());
 
-// Each menu button opens its menu just below itself.
-document.querySelectorAll(".menus button").forEach((btn) => {
-  btn.addEventListener("click", async () => {
-    const r = btn.getBoundingClientRect();
-    btn.classList.add("open");
-    try {
-      await desktop.showMenu(Number(btn.dataset.menu), r.left, r.bottom);
-    } finally {
-      btn.classList.remove("open");
-    }
+// Each menu button opens its menu just below itself (PlexDeck's own menus, see appmenu.js).
+// Like any menu bar: with one open, moving to another button opens that one; a click on the
+// open one's button closes it (the click itself already closed it: don't open it again).
+const menuButtons = [...document.querySelectorAll(".menus button")];
+let openBtn = null, closedBtn = null, closedAt = 0;
+async function showMenu(btn) {
+  const r = btn.getBoundingClientRect();
+  openBtn = btn;
+  menuButtons.forEach((b) => b.classList.toggle("open", b === btn));
+  try {
+    await desktop.showMenu(Number(btn.dataset.menu), r.left, r.bottom);
+  } finally {
+    btn.classList.remove("open");
+    if (openBtn === btn) { openBtn = null; closedBtn = btn; closedAt = Date.now(); }
+  }
+}
+menuButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (openBtn === btn) return desktop.closeMenu();
+    if (closedBtn === btn && Date.now() - closedAt < 350) return;
+    showMenu(btn);
   });
+  btn.addEventListener("mouseenter", () => { if (openBtn && openBtn !== btn) showMenu(btn); });
 });
 
 // PC | TV switch.

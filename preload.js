@@ -78,6 +78,14 @@ if (location.protocol === "file:") {
     languages: () => ipcRenderer.invoke("i18n:languages"),
     // title bar
     showMenu: (index, x, y) => ipcRenderer.invoke("titlebar:menu", { index, x, y }),
+    closeMenu: () => ipcRenderer.send("titlebar:menu-close"),
+    // PlexDeck's own menus (menu.html)
+    onMenu: (cb) => ipcRenderer.on("menu:show", (_e, m) => cb(m)),
+    onMenuClear: (cb) => ipcRenderer.on("menu:clear", () => cb()),
+    onMenuValue: (cb) => ipcRenderer.on("menu:value", (_e, m) => cb(m)),
+    menuPick: (id, checked, stay) => ipcRenderer.send("menu:pick", { id, checked, stay: !!stay }),
+    menuOpened: (id) => ipcRenderer.send("menu:open", id),
+    menuClose: () => ipcRenderer.send("menu:close"),
     getTitle: () => ipcRenderer.invoke("titlebar:get-title"),
     onTitle: (cb) => ipcRenderer.on("titlebar:title", (_e, t) => cb(t)),
     onFocus: (cb) => ipcRenderer.on("titlebar:focus", (_e, f) => cb(f)),

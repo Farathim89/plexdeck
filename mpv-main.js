@@ -664,4 +664,8 @@ function command(cmd) {
 
 // The player's controls, when they should have the keyboard / controller (not in the mini player).
 const controls = () => (osd && !osd.isDestroyed() && !mini ? osd : null);
-module.exports = { init, available, stop, isOpen: () => !!host, state, command, controls, osdView: () => (alive(osd) ? osd : null) };
+// What the sound device gets with your settings (the title bar's Settings → Video & Audio): asked
+// from mpv, but not while a video plays (then what was found last).
+const speakers = () => (proc ? Promise.resolve(audioInfo) : probeAudio());
+module.exports = { init, available, stop, isOpen: () => !!host, state, command, controls, osdView: () => (alive(osd) ? osd : null),
+  speakers, speakersNow: () => audioInfo };

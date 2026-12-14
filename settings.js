@@ -168,6 +168,9 @@ document.querySelectorAll("nav button").forEach((btn) => btn.addEventListener("c
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b === btn));
   document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === btn.dataset.pane));
 }));
+// (opened at one of its pages: the title bar's Settings → Key Bindings)
+const wantPane = new URLSearchParams(location.search).get("pane");
+if (wantPane) { const b = document.querySelector(`nav button[data-pane="${CSS.escape(wantPane)}"]`); if (b) b.click(); }
 document.querySelectorAll('[data-action="plex"]').forEach((b) => b.addEventListener("click", () => desktop.openPlexSettings()));
 // Settings backup: the app shows the file dialogs (and asks before importing).
 const backupStatus = document.getElementById("backupStatus");
