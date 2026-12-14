@@ -157,8 +157,10 @@ if (location.protocol === "file:") {
     // PC mode's own pages (pc.html)
     pcPlay: (item) => ipcRenderer.send("pc:play", item),
     pcOpenWeb: (what) => ipcRenderer.send("pc:open-web", what || {}),
+    pcWebSidebar: () => ipcRenderer.invoke("pc:web-sidebar"),
+    pcSignOut: () => ipcRenderer.invoke("pc:sign-out"),
     onPc: (name, cb) => {
-      if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
+      if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:hidden", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
     onTv: (name, cb) => {
       if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update", "tv:signed-in"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));

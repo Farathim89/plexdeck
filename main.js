@@ -126,6 +126,8 @@ function themeCss() {
   const parts = [
     `html:root { --ppd-accent: ${t.accent}; --tb-bg: ${t.title}; --tb-fg: ${t.fg}; --tb-hover: ${t.hover}; --plex: ${t.accent}; ` +
       `--ppd-surface: ${(t.surface || ["#000000", 0])[0]}; --ppd-surface-amt: ${(t.surface || ["#000000", 0])[1]}%; ` +
+      // (our own PC pages, pc.html: the page's colour, the theme's tint over it, the menus' colour)
+      `--ppd-bg: ${t.solid || "#1f1f1f"}; --ppd-tint: ${t.tint || "transparent"}; --ppd-menu: ${t.menu || "#1a1a1a"}; ` +
       `--ppd-keep: ${themeId() === "plex" ? 100 : 0}%; }`,
   ];
   if (themeId() === "plex") return parts.join("\n");

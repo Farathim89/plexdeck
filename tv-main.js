@@ -308,6 +308,8 @@ function syncPc({ focus = false } = {}) {
   if (want && !pcView) createPcView();
   if (!pcView) return;
   pcView.setVisible(want);
+  // TV mode has its own music: ours stops when you go there
+  if (!want && pcOnScreen && mode === "tv") pcView.webContents.send("pc:hidden");
   // Back in front (from TV mode, from the Plex Web page): what's watched, who's signed in
   if (want && !pcOnScreen && !fresh) pcView.webContents.send("pc:shown");
   pcOnScreen = want;
@@ -595,13 +597,13 @@ function init(deps) {
   ipcMain.on("titlebar:signin", (e) => { if (e.sender === d.titlebar()) pcBrowserSignIn(); });
   // Plex Home users, and switching to one (with its PIN if it has one).
   ipcMain.handle("tv:home-users", async (e) => {
-    if (!fromTv(e)) return null;
+    if (!fromTv(e) && !fromPc(e)) return null;
     const token = await signedInToken();
     const r = await fetchJson("https://clients.plex.tv/api/v2/home/users", token, 15000);
     return (r.users || r || []).map((u) => ({ uuid: u.uuid, title: u.title || u.username, thumb: u.thumb, protected: !!u.protected, admin: !!u.admin }));
   });
   ipcMain.handle("tv:switch-user", async (e, { uuid, pin } = {}) => {
-    if (!fromTv(e) || !/^[\w-]+$/.test(String(uuid || ""))) return { ok: false };
+    if ((!fromTv(e) && !fromPc(e)) || !/^[\w-]+$/.test(String(uuid || ""))) return { ok: false };
     const token = await signedInToken();
     const url = `https://clients.plex.tv/api/v2/home/users/${uuid}/switch${pin ? `?pin=${encodeURIComponent(String(pin))}` : ""}`;
     try {
@@ -611,6 +613,9 @@ function init(deps) {
       session = null;
       await getSession();
       saveProfile(profileToken, uuid);   // remembered for next time
+      // (the other mode's pages are the old user's: TV mode loads again, PC mode asks who's in)
+      if (fromPc(e) && tvView) tvView.webContents.reload();
+      if (fromTv(e) && pcView) pcView.webContents.send("pc:refresh");
       return { ok: true };
     } catch {
       return { ok: false };
@@ -686,6 +691,45 @@ function init(deps) {
     if (!d.playNative(it)) playInWeb(it);
   });
   ipcMain.on("pc:open-web", (e, what) => { if (fromPc(e)) openWeb(what || {}); });
+  // The sidebar as Plex Web has it (your pinned libraries, in your order) — only while PC mode's
+  // pages are the same Plex user as Plex Web (no other profile picked in PlexDeck).
+  ipcMain.handle("pc:web-sidebar", async (e) => {
+    if (!fromPc(e)) return null;
+    // Plex Web's sidebar is its own user's: it counts only when that is who PC mode's pages
+    // show (a profile picked in PlexDeck can be someone else). The page says who it is by name.
+    const r = await d.plexContents().executeJavaScript(`(() => {
+      let who = "";
+      try {
+        const t = localStorage.getItem("myPlexAccessToken");
+        const me = ((JSON.parse(localStorage.getItem("users") || "{}").users) || []).find((x) => x && x.authToken && x.authToken === t);
+        who = me ? String(me.title || me.username || "") : "";
+      } catch {}
+      const list = [...document.querySelectorAll('[class*="SourceSidebarLink-sourceLink"]')].map((a) => {
+        const h = a.getAttribute("href") || "";
+        const m = h.match(/[?&]source=(\\d+)/);
+        return m ? m[1] : /playlists/.test(h) ? "playlists" : "";
+      }).filter(Boolean);
+      return { who, list };
+    })()`).catch(() => null);
+    const me = session && session.user && session.user.name;
+    if (!r || !Array.isArray(r.list) || !r.list.length || !me || r.who !== me) return null;
+    return r.list.slice(0, 200).map(String);
+  });
+  // Sign out of PlexDeck on this PC (the account menu of PC mode's pages)
+  ipcMain.handle("pc:sign-out", async (e) => {
+    if (!fromPc(e)) return false;
+    const r = await d.box({ type: "question", message: tr("Sign out of PlexDeck?"), detail: tr("You sign in again with your Plex account. Your settings stay."),
+      buttons: [tr("Sign Out"), tr("Cancel")], defaultId: 1, cancelId: 1 });
+    if (!r || r.response !== 0) return false;
+    profileToken = null; saveProfile(null); linkToken = null;
+    session = null; sessionPromise = null;
+    await d.plexContents().executeJavaScript(`(() => { try { localStorage.removeItem("myPlexAccessToken"); localStorage.removeItem("users"); } catch {} location.reload(); })()`).catch(() => {});
+    signedOut = true;
+    syncPc();
+    sendSignIn();
+    if (tvView) tvView.webContents.reload();
+    return true;
+  });
   ipcMain.on("pc:peek-back", (e) => { if (e.sender === d.plexContents()) closeWeb(); });
   ipcMain.handle("plex:peeking", (e) => e.sender === d.plexContents() && peek && ownPc() && mode === "pc");
   ipcMain.on("tv:open-pc", (e, hash) => { if (fromTv(e)) openInPc(typeof hash === "string" ? hash : ""); });

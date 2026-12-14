@@ -4,31 +4,55 @@
   <head>
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy"
-          content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src https: http: data:; connect-src 'none';" />
+          content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src https: http: data:; media-src https: http:; connect-src 'none';" />
     <title>PlexDeck</title>
     <link rel="stylesheet" href="pc.css" />
   </head>
   <body>
-    <!-- PC mode's own pages, in Plex Web's look: your libraries on the left, search on top. -->
-    <aside id="side">
-      <nav id="sideNav"></nav>
-      <button id="sideWeb" class="si" title="Opens the Plex Web page: music, photos, playlists, Plex's own settings">
-        <span class="ic" translate="no"></span><span class="lb">Plex Web page</span>
-      </button>
-    </aside>
-    <div id="wrap">
-      <header id="top">
-        <button id="navBack" class="tbtn" title="Back" translate="no"></button>
-        <button id="navFwd" class="tbtn" title="Forward" translate="no"></button>
-        <div id="searchBox">
-          <span class="ic" translate="no"></span>
-          <input id="search" type="text" placeholder="Search" spellcheck="false" autocomplete="off" />
-          <button id="searchClear" title="Clear" translate="no" hidden>×</button>
+    <!-- PC mode's own pages, laid out like Plex on a PC: the bar on top (menu, back, search,
+         settings, your account), your libraries on the left, the page beside them. -->
+    <header id="nav">
+      <button id="navMenu" class="nb" title="Collapse" translate="no"></button>
+      <button id="navBack" class="nb" title="Back" translate="no"></button>
+      <button id="navFwd" class="nb" title="Forward" translate="no"></button>
+      <div id="searchBox">
+        <span class="ic" translate="no"></span>
+        <input id="search" type="text" placeholder="Search" spellcheck="false" autocomplete="off" />
+        <button id="searchClear" title="Clear" translate="no" hidden>×</button>
+      </div>
+      <span class="grow"></span>
+      <button id="navWeb" class="nb" title="Plex Web page" translate="no"></button>
+      <button id="navSettings" class="nb" title="Settings" translate="no"></button>
+      <button id="who" title="Account" translate="no"></button>
+    </header>
+    <div id="body">
+      <aside id="side"><nav id="sideNav"></nav></aside>
+      <div id="content">
+        <div id="head">
+          <div id="headL" translate="no"></div>
+          <div id="headTabs" translate="no"></div>
+          <div id="headR"><input id="size" type="range" min="110" max="230" step="5" title="Poster size" /></div>
         </div>
-        <div id="who" translate="no"></div>
-      </header>
-      <main id="main" tabindex="-1"></main>
+        <main id="main" tabindex="-1"></main>
+      </div>
     </div>
+    <!-- music: a bar along the bottom while something plays -->
+    <footer id="mbar" hidden>
+      <div id="mCover" translate="no"></div>
+      <div id="mText" translate="no"><b id="mTitle"></b><span id="mArtist"></span></div>
+      <button id="mPrev" class="nb" title="Previous" translate="no"></button>
+      <button id="mPlay" class="nb" title="Play / Pause" translate="no"></button>
+      <button id="mNext" class="nb" title="Next" translate="no"></button>
+      <span id="mCur" translate="no">0:00</span>
+      <input id="mSeek" type="range" min="0" max="1000" value="0" title="Seek" />
+      <span id="mDur" translate="no">0:00</span>
+      <span class="vol" translate="no"></span>
+      <input id="mVol" type="range" min="0" max="100" title="Volume" />
+      <button id="mStop" class="nb" title="Close" translate="no">×</button>
+    </footer>
+    <div id="menu" class="menu" hidden translate="no"></div>
+    <div id="sub" class="menu" hidden translate="no"></div>
+    <div id="info" hidden translate="no"></div>
     <div id="toast" hidden translate="no"></div>
     <script src="i18n-dom.js"></script>
     <script src="pc.js"></script>
