@@ -580,7 +580,7 @@ function init(deps) {
   // PC mode: Plex's player started one of your server's videos — continue it in mpv.
   ipcMain.on("native:play-from-pc", (e, item) => {
     if (e.sender !== d.plexContents() || !item || !/^\d+$/.test(String(item.key))) return;
-    if (d.config().pcPlayerEngine === "plex" || !available()) return;
+    if (!available()) return;
     origin = "pc";
     open({ key: String(item.key), at: Math.max(0, Number(item.at) || 0), media: item.media });
   });
@@ -598,7 +598,7 @@ function init(deps) {
   let saidWhy = "", saidAt = 0;
   ipcMain.handle("native:pc-enabled", (e) => {
     if (e.sender !== d.plexContents()) return false;
-    const why = d.config().pcPlayerEngine === "plex" ? "PC mode player is set to Plex's own player" : !available() ? "mpv.exe not found" : inRoom() ? "in a Watch Together room" : "";
+    const why = !available() ? "mpv.exe not found" : inRoom() ? "in a Watch Together room" : "";
     if (why && (why !== saidWhy || Date.now() - saidAt > 600000)) { saidWhy = why; saidAt = Date.now(); plog(`pc mode: Plex's player keeps the video (${why})`); }
     return !why;
   });
@@ -683,7 +683,7 @@ module.exports = { init, available, stop, isOpen: () => !!host, state, command, 
   // PC mode's own pages play an item: false = the built-in player can't (off in the settings,
   // mpv missing, a Watch Together room), Plex's own player takes it.
   playFromApp: (item) => {
-    if (!d || d.config().pcPlayerEngine === "plex" || !available() || inRoom()) return false;
+    if (!d || !available() || inRoom()) return false;
     origin = "app";
     return !!open(item);
   } };

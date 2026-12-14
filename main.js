@@ -1239,7 +1239,6 @@ function settingsMenu() {
       choice(tr("Seek Back Time"), "jumpBack", nums([2, 5, 10, 15, 20, 30, 45, 60, 90, 120], secsText), { fmt: secsText }),
       choice(tr("Seek Forward Time"), "jumpForward", nums([2, 5, 10, 15, 20, 30, 45, 60, 90, 120], secsText), { fmt: secsText }),
       { type: "separator" },
-      choice(tr("PC mode player"), "pcPlayerEngine", [{ v: "mpv", l: tr("Native (mpv)") }, { v: "plex", l: tr("Plex's own player") }]),
       choice(tr("TV mode player"), "playerEngine", [{ v: "mpv", l: tr("Native (mpv)") }, { v: "builtin", l: tr("Built-in") }]),
     ] },
     { label: tr("Video & Audio"),

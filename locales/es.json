@@ -905,5 +905,15 @@
   "1 track": "1 pista",
   "{n} tracks": "{n} pistas",
   "1 album": "1 álbum",
-  "{n} albums": "{n} álbumes"
+  "{n} albums": "{n} álbumes",
+  "Move Down": "Bajar",
+  "Move to Top": "Mover al principio",
+  "Move Up": "Subir",
+  "Pin": "Fijar",
+  "Unpin": "Desfijar",
+  "Refresh Metadata": "Actualizar metadatos",
+  "Refreshing metadata…": "Actualizando metadatos…",
+  "Reset to Plex's Order": "Restablecer el orden de Plex",
+  "Share…": "Compartir…",
+  "Watch Together…": "Ver juntos…"
 }

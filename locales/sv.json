@@ -905,5 +905,15 @@
   "1 track": "1 spår",
   "{n} tracks": "{n} spår",
   "1 album": "1 album",
-  "{n} albums": "{n} album"
+  "{n} albums": "{n} album",
+  "Move Down": "Flytta ned",
+  "Move to Top": "Flytta överst",
+  "Move Up": "Flytta upp",
+  "Pin": "Fäst",
+  "Unpin": "Lossa",
+  "Refresh Metadata": "Uppdatera metadata",
+  "Refreshing metadata…": "Uppdaterar metadata…",
+  "Reset to Plex's Order": "Återställ till Plex ordning",
+  "Share…": "Dela…",
+  "Watch Together…": "Titta tillsammans…"
 }

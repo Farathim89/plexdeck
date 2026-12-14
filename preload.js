@@ -313,6 +313,7 @@ function plexExtras() {
   };
   ipcRenderer.on("plex:autoplay", (_e, { resume, trailer } = {}) => {
     const started = Date.now();
+    autoplayUntil = started + 20000;   // (these presses are the app's own: Plex's player is meant here)
     let pressedPlay = false;
     const timer = setInterval(() => {
       if (Date.now() - started > 20000) return clearInterval(timer);
@@ -329,6 +330,34 @@ function plexExtras() {
       }
     }, 300);
   });
+  // ---- Play on this page goes straight to the native player (mpv) ---------------------
+  // A title's Play / Resume button and the play button on a poster: the app plays it in the
+  // built-in player before Plex's own player starts. What it can't take (another server,
+  // Plex's own streaming, a Watch Together room) is handed back to the page, which plays it.
+  let autoplayUntil = 0, letThrough = false;
+  const playTarget = (from) => {
+    let el = from.closest('[data-testid="preplay-play"]'), href = el ? location.hash : "";
+    if (!el) {
+      el = from.closest('[class*="CardActions-playButton"]');
+      const cell = el && el.closest('[data-testid="cellItem"]');
+      const a = cell && cell.querySelector('a[href*="details?key="]');
+      href = a ? a.getAttribute("href") || "" : "";
+    }
+    const m = el && href.match(/\/server\/([0-9a-f]+)\/details\?key=%2Flibrary%2Fmetadata%2F(\d+)/i);
+    return m ? { el, server: m[1], key: m[2] } : null;
+  };
+  window.addEventListener("click", (e) => {
+    if (letThrough || Date.now() < autoplayUntil || !(e.target instanceof Element)) return;
+    const t = playTarget(e.target);
+    if (!t) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    ipcRenderer.invoke("plex:play-direct", { key: t.key, server: t.server }).catch(() => false).then((taken) => {
+      if (taken || !t.el.isConnected) return;
+      letThrough = true;
+      try { pageClick(t.el); } finally { letThrough = false; }   // (a press the page accepts, see pageClick)
+    });
+  }, true);
+
   // ---- PC mode: your server's videos go to the native player (mpv) -------------------
   // When Plex's player starts, we ask your server which item and where (its list of
   // what's playing), close Plex's player and continue in mpv at the same spot.
@@ -371,6 +400,30 @@ function plexExtras() {
       try { el.dispatchEvent(new Ev(type, o)); } catch {}
     }
   }
+  // From PC mode's own pages: Watch Together… and Share… of a title are Plex's own (its friends,
+  // its rooms). Its page for the title is opened and the button pressed, so Plex's own dialog
+  // is what you get. Nothing is sent before you choose someone there.
+  ipcRenderer.on("plex:preplay-action", async (_e, { action, key } = {}) => {
+    const want = encodeURIComponent(`/library/metadata/${key}`);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const q = (s) => document.querySelector(s);
+    for (const until = Date.now() + 12000; Date.now() < until;) {
+      if (location.hash.includes(want) && q('[data-testid="preplay-more"]')) break;
+      await wait(250);
+    }
+    await wait(500);   // (the page's buttons settle)
+    if (!location.hash.includes(want)) return;
+    if (action === "share") { const b = q('[data-testid="preplay-shareWithFriendsAction"]'); if (b) pageClick(b); return; }
+    const more = q('[data-testid="preplay-more"]');
+    if (action !== "together" || !more) return;
+    pageClick(more);
+    for (let i = 0; i < 14; i++) {
+      await wait(150);
+      const it = [...document.querySelectorAll('[data-testid="dropdownItem"]')].find((b) => /watch together/i.test(b.textContent || ""));
+      if (it) { pageClick(it); return; }
+    }
+    // (Plex in another language: its More menu stays open, Watch Together is the first entry)
+  });
   // Close Plex's player: show its controls, press Close; again until it's gone. Gives the tries.
   let closingPlex = false;
   async function closePlexPlayer() {

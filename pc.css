@@ -53,6 +53,9 @@ input[type=range] { accent-color: var(--accent); height: 4px; cursor: pointer; }
 .si .out { flex: none; width: 14px; height: 14px; opacity: .5; }
 .si .chev { flex: none; width: 16px; height: 16px; opacity: .6; transition: transform .15s; }
 .si.open .chev { transform: rotate(90deg); }
+.si.drop-a::after, .si.drop-b::after { content: ""; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--accent); pointer-events: none; }
+.si.drop-a::after { top: -1px; }
+.si.drop-b::after { bottom: -1px; }
 body.narrow #side { width: 64px; }
 body.narrow .si .lb, body.narrow .si .out, body.narrow .si .chev { display: none; }
 

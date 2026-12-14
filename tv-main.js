@@ -36,7 +36,6 @@ let signedOut = false, webWaiting = false, signCheck = null;
 let pcView = null;
 let pcOnScreen = false;
 let peek = false;            // the Plex Web page shows for something our pages don't have yet
-let playingFromApp = false;  // a video from our pages plays in Plex's own player (mpv off / missing)
 let browserSignIn = async () => false;
 const signInPill = () => (!signedOut ? null : {
   label: webWaiting ? tr("Waiting for your browser…") : tr("Sign in with your browser"),
@@ -249,7 +248,7 @@ async function connectSession() {
         let user = null;
         try { user = await fetchJson("https://plex.tv/api/v2/user", accountToken); } catch {}
         return {
-          uri: c.uri, token, machineId: server.clientIdentifier, serverName: server.name, accountToken,
+          uri: c.uri, token, machineId: server.clientIdentifier, serverName: server.name, accountToken, owned: !!server.owned,
           user: user ? { name: user.title || user.username || "", thumb: user.thumb || "" } : null,
         };
       } catch {}
@@ -329,21 +328,17 @@ function openWeb(what = {}) {
   peek = true;
   plexHash(hash);
   syncPc({ focus: true });
+  // Watch Together… / Share… are Plex's own (its friends, its rooms): its page presses the button.
+  if (what.kind === "item" && hash !== "#!/" && (what.action === "together" || what.action === "share")) {
+    d.plexContents().send("plex:preplay-action", { action: what.action, key: String(what.key) });
+  }
 }
 function closeWeb({ home = false } = {}) {
   if (!peek && !home) return false;
-  peek = false; playingFromApp = false;
+  peek = false;
   syncPc({ focus: true });
   if (pcView && home) pcView.webContents.send("pc:go", "#/home");
   return pcShown();
-}
-// A video from our pages that the built-in player can't take: Plex's own player, then back.
-function playInWeb(it) {
-  if (!session) return;
-  playingFromApp = true; peek = true;
-  plexHash(`#!/server/${session.machineId}/details?key=${encodeURIComponent(`/library/metadata/${it.key}`)}`);
-  d.plexContents().send("plex:autoplay", { resume: !!it.resume });
-  syncPc({ focus: true });
 }
 function setMode(next, { remember = true } = {}) {
   if (next !== "pc" && next !== "tv") return;
@@ -434,7 +429,7 @@ function init(deps) {
     if (!fromApiPage(e)) return null;
     try {
       const s = await getSession(!!force);
-      return { ok: true, uri: s.uri, token: s.token, machineId: s.machineId, serverName: s.serverName, user: s.user, clientId: clientId() };
+      return { ok: true, uri: s.uri, token: s.token, machineId: s.machineId, serverName: s.serverName, user: s.user, clientId: clientId(), owned: !!s.owned };
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -448,7 +443,9 @@ function init(deps) {
     const ALLOW = [["PUT", /^\/library\/parts\/\d+$/], ["PUT", /^\/playlists\/\d+\/items$/], ["POST", /^\/playlists$/], ["DELETE", /^\/playlists\/\d+\/items\/\d+$/],
       ["PUT", /^\/actions\/removeFromContinueWatching$/],
       // …and downloading subtitles the server found (the player's Search for subtitles)
-      ["PUT", /^\/library\/metadata\/\d+\/subtitles$/]];
+      ["PUT", /^\/library\/metadata\/\d+\/subtitles$/],
+      // …and Refresh Metadata of one title (PC mode's More Actions menu; the server's owner only)
+      ["PUT", /^\/library\/metadata\/\d+\/refresh$/]];
     const m = ALLOW.some(([mm, re]) => mm === method && re.test(p)) ? method : "GET";
     const build = (s) => {
       const url = new URL(s.uri + p);
@@ -688,7 +685,39 @@ function init(deps) {
   ipcMain.on("pc:play", (e, item) => {
     if (!fromPc(e) || !item || !/^\d+$/.test(String(item.key))) return;
     const it = { key: String(item.key), resume: !!item.resume, at: item.at != null ? Math.max(0, Number(item.at) || 0) : null };
-    if (!d.playNative(it)) playInWeb(it);
+    // (never Plex's own player: what the built-in player can't start, the page says)
+    if (!d.playNative(it) && pcView) pcView.webContents.send("pc:play-failed", it);
+  });
+  // Play pressed on the Plex Web page itself (a title's Play / Resume, the play button on a
+  // poster): the built-in player plays it and Plex's own player never starts. false = the page
+  // plays it itself: another server's or Plex's own streaming, or a Watch Together room (only
+  // Plex's player keeps a room in step).
+  ipcMain.handle("plex:play-direct", async (e, { key, server } = {}) => {
+    if (e.sender !== d.plexContents() || !/^\d+$/.test(String(key))) return false;
+    try {
+      const s = await getSession();
+      if (String(server) !== String(s.machineId)) return false;
+      const get = async (p, params) => {
+        const url = new URL(s.uri + p);
+        for (const [k, v] of Object.entries(params || {})) url.searchParams.set(k, String(v));
+        return ((await fetchJson(url.toString(), s.token, 15000)).MediaContainer || {}).Metadata || [];
+      };
+      const meta = (await get(`/library/metadata/${key}`, { includeOnDeck: 1 }))[0];
+      if (!meta) return false;
+      let k = String(key);
+      if (meta.type === "show" || meta.type === "season") {
+        // (the next one to watch, like Plex's own Play on a show)
+        let next = meta.OnDeck && meta.OnDeck.Metadata;
+        next = Array.isArray(next) ? next[0] : next;
+        if (!next) {
+          const leaves = await get(`/library/metadata/${key}/${meta.type === "show" ? "allLeaves" : "children"}`);
+          next = leaves.find((x) => x.viewOffset) || leaves.find((x) => !x.viewCount) || leaves[0];
+        }
+        if (!next) return false;
+        k = String(next.ratingKey);
+      } else if (!["movie", "episode", "clip"].includes(meta.type)) return false;
+      return !!d.playNative({ key: k, resume: true, at: null });
+    } catch { return false; }
   });
   ipcMain.on("pc:open-web", (e, what) => { if (fromPc(e)) openWeb(what || {}); });
   // The sidebar as Plex Web has it (your pinned libraries, in your order) — only while PC mode's
@@ -745,12 +774,6 @@ function init(deps) {
   });
   // Plex Web's player closed: back to TV mode if that's where it was started.
   ipcMain.on("plex:player-closed", (e) => {
-    if (e.sender === d.plexContents() && playingFromApp) {   // back to our PC pages
-      playingFromApp = false; peek = false;
-      syncPc({ focus: true });
-      if (pcView) pcView.webContents.send("pc:player-closed", true);
-      return;
-    }
     if (e.sender !== d.plexContents() || !playingFromTv) return;
     playingFromTv = false;
     setMode("tv");
@@ -777,11 +800,8 @@ module.exports = {
   // (the title bar's Home in PC mode: our own Home, if our pages are what PC mode shows)
   pcHome: () => (ownPc() && mode === "pc" && !signedOut ? (closeWeb({ home: true }), true) : false),
   pcClosed: (changed) => { if (pcView) { if (pcShown()) pcView.webContents.focus(); pcView.webContents.send("pc:player-closed", !!changed); } },
-  // The built-in player couldn't play it: Plex's own player does (like TV mode), then back here.
-  pcFailed: (item) => {
-    if (item && /^\d+$/.test(String(item.key)) && pcShown()) playInWeb({ key: String(item.key), resume: !!item.resume });
-    else if (pcView) pcView.webContents.send("pc:play-failed", item || null);
-  },
+  // The built-in player couldn't play it: the page says so (never Plex's own player instead).
+  pcFailed: (item) => { if (pcView) pcView.webContents.send("pc:play-failed", item || null); },
   mode: () => mode,
   isPlayingFromTv: () => playingFromTv,
 };
