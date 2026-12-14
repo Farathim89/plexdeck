@@ -295,7 +295,25 @@ function plexExtras() {
   // what's playing), close Plex's player and continue in mpv at the same spot.
   // Live TV and Plex's online catalogue stay in Plex's player.
   let handing = false, skipOnce = false, handedOver = false;
+  // This playback stays in Plex's player (we couldn't tell what it plays, or it's from another
+  // server): no more looking. (Looking again and again muted its sound each time: on, off, on…)
+  let gaveUp = false, playerSince = 0;
   ipcRenderer.on("plex:native-failed", () => { skipOnce = true; });   // mpv couldn't: let Plex play it
+  // What Plex's player plays, as it tells the server itself (its progress reports,
+  // /:/timeline?ratingKey=…&time=…). Your server's own list of what's playing is only for the
+  // server's owner: on a server a friend shares with you, this is how we know.
+  let lastReport = null;   // { key, at (s), origin, seen }
+  try {
+    new PerformanceObserver((list) => {
+      for (const en of list.getEntries()) {
+        if (!en.name.includes("/:/timeline")) continue;
+        try {
+          const u = new URL(en.name), q = u.searchParams, key = q.get("ratingKey") || "";
+          if (/^\d+$/.test(key) && q.get("state") !== "stopped") lastReport = { key, at: (Number(q.get("time")) || 0) / 1000, origin: u.origin, seen: Date.now() };
+        } catch {}
+      }
+    }).observe({ type: "resource", buffered: false });
+  } catch {}
   async function serverToken() {
     try {
       const users = JSON.parse(localStorage.getItem("users") || "{}").users || [];
@@ -303,24 +321,31 @@ function plexExtras() {
     } catch { return null; }
   }
   async function handOver() {
-    if (handing || !inPlayerNow() || /\/provider\//.test(location.hash)) return;
+    if (handing || gaveUp || !inPlayerNow() || /\/provider\//.test(location.hash)) return;
     if (!(await ipcRenderer.invoke("native:pc-enabled").catch(() => false))) return;
-    if (skipOnce) { skipOnce = false; return; }
+    if (skipOnce) { skipOnce = false; gaveUp = true; return; }
     handing = true;
     const v = document.querySelector("video");
+    const wasMuted = !!(v && v.muted);
     if (v) v.muted = true;   // no sound blip while we switch
+    let moved = false;
     try {
       const clientId = localStorage.getItem("clientID");
       const m = /\/server\/([0-9a-f]+)/.exec(location.hash) || [];
       let found = null;
       for (let i = 0; i < 12 && !found; i++) {
         await new Promise((r) => setTimeout(r, 500));
-        found = await ipcRenderer.invoke("plex:my-session", { clientId, machineId: m[1] || null }).catch(() => null);
+        const seen = lastReport && lastReport.seen >= playerSince ? lastReport : null;
+        found = await ipcRenderer.invoke("plex:my-session", { clientId, machineId: m[1] || null, seen, tries: i }).catch(() => null);
+        if (found && found.stay) found = null, i = 99;   // another server's video: Plex's player keeps it
+        // (still not known after 2 s: its sound back on while we go on looking)
+        if (!found && i === 3 && !wasMuted) for (const x of new Set([v, document.querySelector("video")])) if (x) x.muted = false;
       }
-      if (!found) { if (v) v.muted = false; return; }
+      if (!found) { gaveUp = true; return; }
       const at = (v && v.currentTime > 1 ? v.currentTime : found.offset / 1000) || 0;
       if (v) v.pause();
       handedOver = true;   // once per playback
+      moved = true;
       ipcRenderer.send("native:play-from-pc", { key: found.key, at, media: found.media || null });
       // Close Plex's player: show its controls, press Close; again until it's gone.
       for (let i = 0; i < 10 && inPlayerNow(); i++) {
@@ -331,11 +356,14 @@ function plexExtras() {
         await new Promise((r) => setTimeout(r, 600));
       }
     } finally {
+      // staying in Plex's player: its sound back on (the <video> may be a new one by now)
+      if (!moved && !wasMuted) for (const x of new Set([v, document.querySelector("video")])) if (x) x.muted = false;
       setTimeout(() => { handing = false; }, 3000);
     }
   }
   setInterval(() => {
-    if (!inPlayerNow()) { handedOver = false; return; }
+    if (!inPlayerNow()) { handedOver = false; gaveUp = false; playerSince = 0; return; }
+    if (!playerSince) playerSince = Date.now() - 1500;
     if (document.querySelector("video") && !handing && !handedOver) handOver();
   }, 700);
 

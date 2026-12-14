@@ -545,15 +545,44 @@ function init(deps) {
     }
   });
   // PC mode: which of your server's items is Plex Web playing right now (and where)?
-  ipcMain.handle("plex:my-session", async (e, { clientId } = {}) => {
+  // Is the server at that address the one PlexDeck plays from? (its /identity says which it is)
+  const serverAt = new Map();   // origin → machine id
+  const sameServer = async (origin, s) => {
+    if (!/^https?:\/\/[^/]+$/.test(String(origin || ""))) return false;
+    if (!serverAt.has(origin)) {
+      // (asked without your sign-in: the address comes from the page)
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);
+      const r = await net.fetch(`${origin}/identity`, { headers: { Accept: "application/json" }, signal: ctl.signal }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      clearTimeout(timer);
+      const id = r && r.MediaContainer && r.MediaContainer.machineIdentifier;
+      if (!id) return false;
+      serverAt.set(origin, id);
+    }
+    return serverAt.get(origin) === s.machineId;
+  };
+  // What Plex Web's player plays (PC mode hands it to mpv): { key, offset, media }, null = can't
+  // tell yet, { stay: true } = it's another server's, Plex's player keeps it.
+  ipcMain.handle("plex:my-session", async (e, { clientId, machineId, seen, tries } = {}) => {
     if (e.sender !== d.plexContents() || !clientId) return null;
     const s = await getSession();
-    const r = await fetchJson(`${s.uri}/status/sessions`, s.token, 8000).catch(() => null);
+    // (mpv plays from the server TV mode uses: a video from another one — a friend's, a second
+    // one of yours — has its numbers from that server)
+    if (machineId && s.machineId && String(machineId) !== s.machineId) return { stay: true };
+    let asked = true;
+    const r = await fetchJson(`${s.uri}/status/sessions`, s.token, 8000).catch(() => { asked = false; return null; });
     const list = (r && r.MediaContainer && r.MediaContainer.Metadata) || [];
     const mine = list.find((m) => m.Player && m.Player.machineIdentifier === clientId && m.type !== "track");
     // (with the version Plex Web plays: its Play Version)
     const media = mine && mine.Media && mine.Media[0] && mine.Media[0].id;
-    return mine && mine.ratingKey ? { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0, media: media != null ? String(media) : null } : null;
+    if (mine && mine.ratingKey) return { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0, media: media != null ? String(media) : null };
+    // The server's list is only for its owner: on a server that's shared with you it gives nothing.
+    // Then (or when the list is slow to show it) what Plex's player itself reports to the server
+    // it plays from (preload.js) — if that server is this one.
+    if (seen && /^\d+$/.test(String(seen.key)) && (!asked || Number(tries) >= 5)) {
+      if (!(await sameServer(seen.origin, s))) return serverAt.has(seen.origin) ? { stay: true } : null;
+      return { key: String(seen.key), offset: Math.max(0, Number(seen.at) || 0) * 1000, media: null };
+    }
+    return null;
   });
   ipcMain.on("tv:play", (e, item) => { if (fromTv(e)) play(item || {}); });
   ipcMain.on("tv:open-pc", (e, hash) => { if (fromTv(e)) openInPc(typeof hash === "string" ? hash : ""); });
