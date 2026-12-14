@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* PlexDeck's own questions and messages (appdialog.js): a card over the dimmed window. */
+:root { --accent: #e5a00d; --panel: #111213; --fg: #ffffff; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; background: transparent; overflow: hidden; user-select: none;
+  font: 14px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--fg); }
+#shade { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(0, 0, 0, .62); animation: fade .14s ease-out; }
+#shade[hidden] { display: none; }
+#card { width: 480px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; gap: 18px; padding: 26px 26px 22px;
+  background: var(--panel); border: 1px solid rgba(255, 255, 255, .11); border-radius: 16px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .7); animation: rise .16s ease-out; }
+#head { display: flex; gap: 16px; align-items: flex-start; min-height: 0; }
+#icon { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+#icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#icon.warn { background: rgba(255, 107, 87, .16); color: #ff7b68; }
+#icon.busy svg { animation: spin 1.1s linear infinite; }
+#texts { min-width: 0; flex: 1; padding-top: 2px; }
+#title { margin: 0; font-size: 19px; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+#detail { margin: 6px 0 0; color: rgba(255, 255, 255, .72); white-space: pre-line; overflow-wrap: anywhere; }
+#detail:empty { display: none; }
+#notes { min-height: 60px; max-height: 240px; overflow-y: auto; padding: 12px 14px; border-radius: 10px;
+  background: rgba(255, 255, 255, .055); color: rgba(255, 255, 255, .82); font-size: 13px; user-select: text; }
+#notes[hidden] { display: none; }
+#notes .h { margin: 10px 0 4px; font-weight: 600; color: #fff; }
+#notes .h:first-child { margin-top: 0; }
+#notes .li { position: relative; margin: 3px 0; padding-left: 16px; }
+#notes .li::before { content: ""; position: absolute; left: 3px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+#notes .p { margin: 4px 0; }
+#notes::-webkit-scrollbar { width: 8px; }
+#notes::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border-radius: 4px; }
+#prog { display: flex; align-items: center; gap: 12px; }
+#prog[hidden] { display: none; }
+#bar { flex: 1; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .13); overflow: hidden; }
+#fill { height: 100%; width: 0; border-radius: 4px; background: var(--accent); transition: width .25s ease-out; }
+#pct { min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .82); }
+#buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+#buttons:empty { display: none; }
+button { min-width: 96px; height: 38px; padding: 0 18px; border: 0; border-radius: 19px; cursor: pointer;
+  font: inherit; font-weight: 600; color: #fff; background: rgba(255, 255, 255, .11); outline: none; }
+button:hover { background: rgba(255, 255, 255, .19); }
+button.primary { background: var(--accent); color: #141414; }
+button.primary:hover { filter: brightness(1.1); }
+button:focus-visible { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px #fff; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes spin { to { transform: rotate(360deg); } }

@@ -834,5 +834,14 @@
   "Open in": "Öffnen in",
   "Default ({browser})": "Standard ({browser})",
   "Default browser": "Standardbrowser",
-  "Couldn't start the update": "Update konnte nicht gestartet werden"
+  "Couldn't start the update": "Update konnte nicht gestartet werden",
+  "Hide": "Ausblenden",
+  "Installing PlexDeck {version}…": "PlexDeck {version} wird installiert…",
+  "PlexDeck closes and opens again by itself. This takes a few seconds.": "PlexDeck schließt sich und öffnet sich von selbst wieder. Das dauert ein paar Sekunden.",
+  "PlexDeck closes, installs the update and opens again by itself. It takes about ten seconds.": "PlexDeck schließt sich, installiert das Update und öffnet sich von selbst wieder. Das dauert etwa zehn Sekunden.",
+  "Release page": "Versionsseite",
+  "Update now": "Jetzt aktualisieren",
+  "You can go on using PlexDeck. It asks before it restarts.": "Du kannst PlexDeck weiter benutzen. Vor dem Neustart wird gefragt.",
+  "You have {current}.": "Du hast {current}.",
+  "Watching something? Choose Later: it installs when you quit PlexDeck.": "Schaust du gerade etwas? Wähle Später: Es wird installiert, wenn du PlexDeck beendest."
 }

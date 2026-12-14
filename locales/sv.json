@@ -834,5 +834,14 @@
   "Open in": "Öppna i",
   "Default ({browser})": "Standard ({browser})",
   "Default browser": "Standardwebbläsare",
-  "Couldn't start the update": "Kunde inte starta uppdateringen"
+  "Couldn't start the update": "Kunde inte starta uppdateringen",
+  "Hide": "Dölj",
+  "Installing PlexDeck {version}…": "Installerar PlexDeck {version}…",
+  "PlexDeck closes and opens again by itself. This takes a few seconds.": "PlexDeck stängs och öppnas igen av sig själv. Det tar några sekunder.",
+  "PlexDeck closes, installs the update and opens again by itself. It takes about ten seconds.": "PlexDeck stängs, installerar uppdateringen och öppnas igen av sig själv. Det tar ungefär tio sekunder.",
+  "Release page": "Versionssida",
+  "Update now": "Uppdatera nu",
+  "You can go on using PlexDeck. It asks before it restarts.": "Du kan fortsätta använda PlexDeck. Det frågar innan det startar om.",
+  "You have {current}.": "Du har {current}.",
+  "Watching something? Choose Later: it installs when you quit PlexDeck.": "Tittar du på något? Välj Senare: den installeras när du avslutar PlexDeck."
 }

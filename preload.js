@@ -86,6 +86,11 @@ if (location.protocol === "file:") {
     menuPick: (id, checked, stay) => ipcRenderer.send("menu:pick", { id, checked, stay: !!stay }),
     menuOpened: (id) => ipcRenderer.send("menu:open", id),
     menuClose: () => ipcRenderer.send("menu:close"),
+    // our own questions and messages (dialog.html)
+    onDialog: (cb) => ipcRenderer.on("dialog:show", (_e, m) => cb(m)),
+    onDialogPatch: (cb) => ipcRenderer.on("dialog:patch", (_e, m) => cb(m)),
+    onDialogClear: (cb) => ipcRenderer.on("dialog:clear", () => cb()),
+    dialogPick: (id) => ipcRenderer.send("dialog:pick", id == null ? null : String(id)),
     getTitle: () => ipcRenderer.invoke("titlebar:get-title"),
     onTitle: (cb) => ipcRenderer.on("titlebar:title", (_e, t) => cb(t)),
     onFocus: (cb) => ipcRenderer.on("titlebar:focus", (_e, f) => cb(f)),

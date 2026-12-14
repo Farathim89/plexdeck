@@ -25,6 +25,7 @@ const N_ = (s) => s;   // marks a text that is translated later, where it is sho
 const tv = require("./tv-main");
 const mpv = require("./mpv-main");
 const appMenu = require("./appmenu");
+const appDialog = require("./appdialog");
 
 // Settings folder: next to the .exe for the portable build (plexdeck-data), %APPDATA%\PlexDeck when installed.
 // Portable = the folder version (PlexDeck.exe with no uninstaller next to it — everything,
@@ -586,7 +587,7 @@ function createWindow() {
   // Clicking the title bar (PC / TV, Auto, the menus) mustn't keep the focus there: the
   // controller only works in the page that has focus.
   win.webContents.on("focus", () => setTimeout(() => { if (win.isFocused()) focusInUse(); }, 0));
-  win.on("blur", () => { if (!appMenu.isOpen()) win.webContents.send("titlebar:focus", false); });   // (not for our own menu)
+  win.on("blur", () => { if (!appMenu.isOpen() && !appDialog.isOpen()) win.webContents.send("titlebar:focus", false); });   // (not for our own menu or question)
 
   // Plex, under the title bar. backgroundThrottling off: music keeps playing
   // smoothly and progress keeps syncing while the window is minimised.
@@ -772,7 +773,7 @@ async function importSettings() {
     k in DEFAULTS && !NOT_EXPORTED.has(k) && typeof v === typeof DEFAULTS[k] && v !== null && JSON.stringify(v) !== JSON.stringify(config[k]) && (k !== "theme" || THEMES[v]));
   if (!changes.length) return tr("Nothing to change: these are the settings you already have.");
   const lines = changes.map(([k, v]) => `${SETTING_NAMES[k] ? tr(SETTING_NAMES[k]) : k}: ${showValue(k, config[k])} → ${showValue(k, v)}`);
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await appDialog.box({
     type: "question", title: tr("Import settings"), message: changes.length === 1 ? tr("Change 1 setting?") : tr("Change {n} settings?", { n: changes.length }),
     detail: lines.slice(0, 20).join("\n") + (lines.length > 20 ? "\n" + tr("…and {n} more", { n: lines.length - 20 }) : ""),
     buttons: [tr("Import"), tr("Cancel")], defaultId: 0, cancelId: 1,
@@ -818,70 +819,113 @@ function getUpdater() {
   });
   return updater;
 }
-// fromTv: TV mode asks its own questions (with the controller), so no Windows dialogs here
+// ---- the update's card (PC mode) ----------------------------------------------------------
+// One card in PlexDeck's own look (appdialog.js) that goes through the steps: a new version
+// is out (with what's new) → downloading (a bar) → ready: restart now or later → installing.
+// TV mode asks its own questions (with the controller) and never gets this card.
+let updateFail = "";          // "download" | "start": what the card says went wrong
+let updateRestarting = false; // the card says "Installing…" while PlexDeck closes
+let updateCardOn = false;
+function updateCard() {
+  const v = latestRelease ? latestRelease.version : "";
+  const base = { key: "update", icon: "update" };
+  if (updateFail) {
+    return { ...base, icon: "warn", title: updateFail === "start" ? tr("Couldn't start the update") : tr("Couldn't download the update"),
+      detail: tr("You can download it from GitHub instead."),
+      buttons: [{ id: "page", label: tr("Open download page"), primary: true }, { id: "close", label: tr("Close") }], cancel: "close" };
+  }
+  if (updateRestarting) {
+    return { ...base, busy: true, title: tr("Installing PlexDeck {version}…", { version: v }),
+      detail: tr("PlexDeck closes and opens again by itself. This takes a few seconds."), buttons: [] };
+  }
+  if (updateState === "ready") {
+    return { ...base, icon: "ok", title: tr("PlexDeck {version} is ready to install", { version: v }),
+      detail: tr("PlexDeck closes, installs the update and opens again by itself. It takes about ten seconds.") + "\n\n" +
+        tr("Watching something? Choose Later: it installs when you quit PlexDeck."),
+      buttons: [{ id: "restart", label: tr("Restart now"), primary: true }, { id: "later", label: tr("Later") }], cancel: "later" };
+  }
+  if (updateState === "downloading") {
+    return { ...base, title: tr("Downloading PlexDeck {version}…", { version: v }),
+      detail: tr("You can go on using PlexDeck. It asks before it restarts."), progress: updatePercent,
+      buttons: [{ id: "hide", label: tr("Hide") }], cancel: "hide" };
+  }
+  const self = canSelfUpdate && !(folderMode && !(latestRelease && latestRelease.zip));
+  return { ...base, title: tr("PlexDeck {version} is available", { version: v }), detail: tr("You have {current}.", { current: app.getVersion() }),
+    notes: latestRelease ? latestRelease.notes || "" : "",
+    buttons: self ? [{ id: "download", label: tr("Update now"), primary: true }, { id: "page", label: tr("Release page") }, { id: "later", label: tr("Later") }]
+      : [{ id: "page", label: tr("Open download page"), primary: true }, { id: "later", label: tr("Later") }],
+    cancel: "later" };
+}
+async function showUpdateCard() {
+  if (updateCardOn || !win || win.isDestroyed()) return;
+  updateCardOn = true;
+  try {
+    for (;;) {
+      const pick = await appDialog.show(updateCard());
+      if (pick === "next") continue;                      // it got further (or failed): the next step
+      if (pick === "download") { downloadUpdate(); continue; }
+      if (pick === "restart") { restartToUpdate(); if (updateRestarting || updateFail) continue; return; }
+      if (pick === "page") openUpdatePage();
+      updateFail = "";
+      return;
+    }
+  } finally { updateCardOn = false; }
+}
+// The card that shows goes to its next step; none showing (hidden, or never opened): it opens.
+function updateCardStep({ open = true } = {}) {
+  if (appDialog.end("next", "update")) return;
+  if (open) showUpdateCard();
+}
+// fromTv: TV mode asks its own questions (with the controller), so no card here
 async function downloadUpdate({ fromTv = false } = {}) {
   if (updateState !== "idle") return;
-  updateState = "downloading"; updatePercent = 0;
+  updateState = "downloading"; updatePercent = 0; updateFail = "";
   sendUpdateToTitleBar();
   try {
-    if (folderMode) { await downloadFolderUpdate(); updateState = "ready"; sendUpdateToTitleBar(); if (!fromTv) askToRestart(); return; }
-    const u = getUpdater();
-    const found = await u.checkForUpdates();
-    if (!found || !found.updateInfo || !isNewer(found.updateInfo.version, app.getVersion())) throw new Error("no update");
-    const v = found.updateInfo.version;
-    if (!latestRelease || latestRelease.version !== v) latestRelease = { version: v, url: `${REPO_URL}/releases/tag/v${v}` };
-    await u.downloadUpdate();
+    if (folderMode) await downloadFolderUpdate();
+    else {
+      const u = getUpdater();
+      const found = await u.checkForUpdates();
+      if (!found || !found.updateInfo || !isNewer(found.updateInfo.version, app.getVersion())) throw new Error("no update");
+      const v = found.updateInfo.version;
+      if (!latestRelease || latestRelease.version !== v) latestRelease = { version: v, url: `${REPO_URL}/releases/tag/v${v}` };
+      await u.downloadUpdate();
+    }
     updateState = "ready";
     sendUpdateToTitleBar();
-    if (!fromTv) askToRestart();
+    if (!fromTv) updateCardStep();
   } catch {
     updateState = "idle";
     sendUpdateToTitleBar({ failed: true });
     if (fromTv) return;
-    const { response } = await dialog.showMessageBox(win, {
-      type: "warning", title: tr("Update"), message: tr("Couldn't download the update"),
-      detail: tr("You can download it from GitHub instead."), buttons: [tr("Open download page"), tr("Close")], defaultId: 0, cancelId: 1,
-    });
-    if (response === 0) openUpdatePage();
+    updateFail = "download";
+    updateCardStep();
   }
 }
-async function askToRestart() {
-  const v = latestRelease ? latestRelease.version : "";
-  const { response } = await dialog.showMessageBox(win, {
-    type: "info", title: tr("Update ready"), message: tr("PlexDeck {version} is ready to install", { version: v }),
-    detail: tr("Restart now to finish. Watching something? Choose Later: it installs when you quit PlexDeck."),
-    buttons: [tr("Restart now"), tr("Later")], defaultId: 0, cancelId: 1,
-  });
-  if (response === 0) restartToUpdate();
-}
 function restartToUpdate() {
-  if (updateState !== "ready") return;
-  if (folderMode) {
+  if (updateState !== "ready" || updateRestarting) return;
+  // (first the card says "Installing…": starting the helper holds PlexDeck up for a moment)
+  updateRestarting = true;
+  updateCardStep({ open: false });
+  setTimeout(() => {
     // (only quit once the helper that swaps the files really runs: else PlexDeck would close
     // and never come back)
-    if (!runFolderUpdate(true)) { updateHelperFailed(); return; }
+    if (folderMode && !runFolderUpdate(true)) { updateRestarting = false; updateHelperFailed(); return; }
     isQuitting = true;
     saveWindowState();
     config = { ...config, updatedFrom: app.getVersion() };
     writeJson(dataFile("config.json"), config);
-    setTimeout(() => app.quit(), 100);
-    return;
-  }
-  isQuitting = true;
-  saveWindowState();
-  config = { ...config, updatedFrom: app.getVersion() };
-  writeJson(dataFile("config.json"), config);
-  setImmediate(() => getUpdater().quitAndInstall(true, true));   // quiet install, then start again
+    if (folderMode) setTimeout(() => app.quit(), 100);
+    else setImmediate(() => getUpdater().quitAndInstall(true, true));   // quiet install, then start again
+  }, 300);
 }
 // The helper didn't start (PowerShell blocked on this PC?): stay open and say so.
-async function updateHelperFailed() {
+function updateHelperFailed() {
   sendUpdateToTitleBar({ failed: true });
-  if (tv.mode() === "tv" || !win || win.isDestroyed()) return;   // (TV mode says it itself)
-  const { response } = await dialog.showMessageBox(win, {
-    type: "warning", title: tr("Update"), message: tr("Couldn't start the update"),
-    detail: tr("You can download it from GitHub instead."), buttons: [tr("Open download page"), tr("Close")], defaultId: 0, cancelId: 1,
-  });
-  if (response === 0) openUpdatePage();
+  if (!win || win.isDestroyed()) return;
+  if (tv.mode() === "tv" && appDialog.showingKey() !== "update") return;   // (started from TV mode's own question: it says so itself)
+  updateFail = "start";
+  updateCardStep();
 }
 
 // ---- the portable folder's own update ---------------------------------------------
@@ -988,20 +1032,11 @@ function runFolderUpdate(restart) {
   return started;
 }
 // Downloaded but you chose Later: it goes in when you quit (without starting again).
-app.on("will-quit", () => { if (folderUpdate && updateState === "ready") runFolderUpdate(false); });
+app.on("will-quit", () => { if (folderUpdate && updateState === "ready" && !updateRestarting) runFolderUpdate(false); });
 // Clicked the title-bar pill, the notification, or "Check for updates…".
-async function onUpdateClick() {
-  if (updateState === "ready") return restartToUpdate();
-  if (updateState === "downloading") return;
-  if (!canSelfUpdate || (folderMode && !(latestRelease && latestRelease.zip))) return openUpdatePage();
-  const v = latestRelease ? latestRelease.version : "";
-  const { response } = await dialog.showMessageBox(win, {
-    type: "info", title: tr("Update available"), message: tr("PlexDeck {version} is available", { version: v }),
-    detail: tr("You have {current}. It downloads in the background, then asks before restarting.", { current: app.getVersion() }),
-    buttons: [tr("Download & install"), tr("What's new"), tr("Later")], defaultId: 0, cancelId: 2,
-  });
-  if (response === 0) downloadUpdate();
-  if (response === 1) openUpdatePage();
+function onUpdateClick() {
+  if (!latestRelease && updateState === "idle") return openUpdatePage();
+  showUpdateCard();
 }
 function isNewer(a, b) {
   const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
@@ -1023,6 +1058,7 @@ function updatePill() {
 function sendUpdateToTitleBar(extra = {}) {
   if (!win || win.isDestroyed()) return;
   win.webContents.send("titlebar:update", updatePill());
+  if (updateState === "downloading") appDialog.patch({ progress: updatePercent }, "update");
   if (tv.view()) tv.view().webContents.send("tv:update", { ...updateInfo(), ...extra });   // TV mode has no title bar in full screen
 }
 // The update as TV mode shows it (Settings → About, its own questions)
@@ -1040,6 +1076,8 @@ function pickZip(assets) {
   return a ? { name: a.name, url: a.browser_download_url, size: a.size,
     sha256: String(a.digest || "").replace(/^sha256:/i, "").toLowerCase() || null, sums: sums ? sums.browser_download_url : null } : null;
 }
+// A release's text for the update card: without the heading that only repeats its name
+const releaseNotes = (body, version) => String(body || "").replace(new RegExp(`^\\s*#+\\s*PlexDeck\\s+${String(version).replace(/\./g, "\\.")}\\s*\\r?\\n`), "").trim().slice(0, 6000);
 const openUpdatePage = () => openExternal(latestRelease ? latestRelease.url : `${REPO_URL}/releases/latest`);
 async function checkForUpdates(manual) {
   try {
@@ -1048,33 +1086,26 @@ async function checkForUpdates(manual) {
     const rel = await res.json();
     const version = String(rel.tag_name || "").replace(/^v/i, "");
     if (version && isNewer(version, app.getVersion())) {
-      latestRelease = { version, url: rel.html_url || `${REPO_URL}/releases/latest`, zip: pickZip(rel.assets) };
+      latestRelease = { version, url: rel.html_url || `${REPO_URL}/releases/latest`, zip: pickZip(rel.assets), notes: releaseNotes(rel.body, version) };
       sendUpdateToTitleBar();
-      if (manual) {
-        if (canSelfUpdate || updateState !== "idle") onUpdateClick();
-        else {
-          const { response } = await dialog.showMessageBox(win, {
-            type: "info", title: tr("Update available"), message: tr("PlexDeck {version} is available", { version }),
-            detail: tr("You have {current}. Download the new version from GitHub?", { current: app.getVersion() }),
-            buttons: [tr("Download"), tr("Later")], defaultId: 0, cancelId: 1,
-          });
-          if (response === 0) openUpdatePage();
-        }
-      } else if (config.updateNotified !== version && Notification.isSupported()) {
+      if (manual) showUpdateCard();
+      else if (config.updateNotified !== version && Notification.isSupported()) {
         config = { ...config, updateNotified: version };
         writeJson(dataFile("config.json"), config);
         const n = new Notification({ title: tr("PlexDeck update available"), body: tr("Version {version} is out (you have {current}).", { version, current: app.getVersion() }), icon: ICON });
         n.on("click", () => { showWindow(); onUpdateClick(); });
         n.show();
       }
-    } else if (updateState === "idle") {
+    } else if (updateState !== "idle") {
+      if (manual) showUpdateCard();
+    } else {
       latestRelease = null;
       sendUpdateToTitleBar();
-      if (manual) dialog.showMessageBox(win, { type: "info", title: tr("Up to date"), message: tr("PlexDeck is up to date"), detail: tr("You have the newest version, {current}.", { current: app.getVersion() }), buttons: [tr("OK")] });
+      if (manual) appDialog.show({ icon: "ok", title: tr("PlexDeck is up to date"), detail: tr("You have the newest version, {current}.", { current: app.getVersion() }), buttons: [{ id: "ok", label: tr("OK"), primary: true }], cancel: "ok" });
     }
     return true;
   } catch {
-    if (manual) dialog.showMessageBox(win, { type: "warning", title: tr("Couldn't check"), message: tr("Couldn't check for updates"), detail: tr("GitHub couldn't be reached. Check your internet connection and try again."), buttons: [tr("OK")] });
+    if (manual) appDialog.show({ icon: "warn", title: tr("Couldn't check for updates"), detail: tr("GitHub couldn't be reached. Check your internet connection and try again."), buttons: [{ id: "ok", label: tr("OK"), primary: true }], cancel: "ok" });
     return false;
   }
 }
@@ -1100,7 +1131,7 @@ ipcMain.handle("tv:update", async (e, action) => {
   return updateInfo();
 });
 async function showAbout() {
-  const { response } = await dialog.showMessageBox(win, {
+  const { response } = await appDialog.box({
     type: "info",
     title: tr("About PlexDeck"),
     message: `PlexDeck ${app.getVersion()}`,
@@ -1447,6 +1478,7 @@ app.whenReady().then(() => {
   startUpdateChecks();
   tv.init({
     log: (msg) => mpv.log(msg),   // (the player log, player-log.txt in the settings folder)
+    box: (o) => appDialog.box(o),   // (a message in PlexDeck's own look)
     win: () => win,
     plexContents: () => wc(),
     titlebar: () => win.webContents,
@@ -1462,6 +1494,13 @@ app.whenReady().then(() => {
     if (!startHidden && process.argv.includes("--tv")) tv.setMode("tv", { remember: false });
     sendUpdateToTitleBar();
     tv.checkSignedIn();
+  });
+  appDialog.init({
+    win: () => win,
+    preload: PRELOAD,
+    theme: () => ({ accent: theme().accent, panel: theme().menu || "#111213" }),
+    // over all of PlexDeck's window, the title bar too
+    bounds: () => win.getContentBounds(),
   });
   appMenu.init({
     win: () => win,

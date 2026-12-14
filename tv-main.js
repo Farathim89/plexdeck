@@ -626,7 +626,7 @@ function init(deps) {
 async function pcBrowserSignIn() {
   if (await browserSignIn()) return;
   const w = d.win();
-  if (w && !w.isDestroyed()) dialog.showMessageBox(w, { type: "warning", message: tr("Couldn't reach plex.tv"), detail: tr("Check your internet connection and try again.") });
+  if (w && !w.isDestroyed()) d.box({ type: "warning", message: tr("Couldn't reach plex.tv"), detail: tr("Check your internet connection and try again."), buttons: [tr("OK")] });
 }
 
 module.exports = {

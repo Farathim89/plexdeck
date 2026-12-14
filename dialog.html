@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self';" />
+    <title>PlexDeck</title>
+    <link rel="stylesheet" href="dialog.css" />
+  </head>
+  <body>
+    <div id="shade" hidden>
+      <div id="card" role="dialog" aria-modal="true" aria-labelledby="title">
+        <div id="head">
+          <div id="icon"></div>
+          <div id="texts">
+            <h1 id="title" translate="no"></h1>
+            <p id="detail" translate="no"></p>
+          </div>
+        </div>
+        <div id="notes" translate="no" hidden></div>
+        <div id="prog" hidden>
+          <div id="bar"><div id="fill"></div></div>
+          <span id="pct" translate="no"></span>
+        </div>
+        <div id="buttons"></div>
+      </div>
+    </div>
+    <script src="dialog.js"></script>
+  </body>
+</html>
