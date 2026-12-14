@@ -21,6 +21,8 @@ let curLib = "";          // the library the page that shows belongs to (lit in 
 let pageTracks = [];      // the songs listed on the page that shows (an album, a playlist)
 const scrollAt = new Map();   // route → where it was scrolled to (Back returns there)
 const known = new Map();      // ratingKey → the item as the server gave it (menus, queues)
+let pageItem = null;          // the title whose page shows, in full (its file's tracks; a card of it in a row below knows less)
+const itemOf = (key) => (pageItem && String(pageItem.ratingKey) === String(key) ? pageItem : known.get(String(key)));
 
 const svg = (d, box = 24) => `<svg viewBox="0 0 ${box} ${box}">${d}</svg>`;
 const ICON = {
@@ -61,6 +63,11 @@ const ICON = {
   pulse: svg('<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>'),
   share: svg('<path d="M12 15V4M8 8l4-4 4 4"/><path d="M6 12v7h12v-7"/>'),
   pencil: svg('<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>'),
+  image: svg('<rect x="3.5" y="5" width="17" height="14" rx="1.5"/><circle cx="9" cy="10" r="1.5"/><path d="m4.5 18 5-5 3.5 3.5 3-3 3.5 3.5"/>'),
+  cast: svg('<path d="M3 18a3 3 0 0 1 3 3M3 14a7 7 0 0 1 7 7M3 10V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6"/>'),
+  playCircle: svg('<circle cx="12" cy="12" r="9"/><path d="M10 8.3v7.4l5.8-3.7z" fill="currentColor" stroke="none"/>'),
+  minusCircle: svg('<circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/>'),
+  xCircle: svg('<circle cx="12" cy="12" r="8.5" fill="currentColor" stroke="none"/><path d="m9 9 6 6M15 9l-6 6" stroke="#1c1c1c" stroke-width="2"/>'),
   vol: svg('<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
 };
 
@@ -76,7 +83,7 @@ function img(path, w, h) {
 const bg = (url) => (url ? ` style="background-image:url('${esc(url)}')"` : "");
 function fmtDuration(ms) {
   if (!ms) return "";
-  const m = Math.round(ms / 60000);
+  const m = Math.floor(ms / 60000);
   return m >= 60 ? `${Math.floor(m / 60)}hr ${m % 60}min` : `${m}min`;
 }
 function fmtTime(ms) {
@@ -210,7 +217,7 @@ function badge(m) {
 const progress = (m) => (m.viewOffset && m.duration ? `<div class="prog"><i style="width:${Math.max(2, Math.min(100, Math.round(m.viewOffset / m.duration * 100)))}%"></i></div>` : "");
 // own: the card stands on its title's own page (a season under its show, an episode under its
 // season), so it doesn't repeat the show's name. wide: a 16:9 picture (episodes).
-function card(m, { wide = false, own = false } = {}) {
+function card(m, { wide = false, own = false, big = false, plain = false } = {}) {
   known.set(String(m.ratingKey), m);
   const t = m.type, ep = t === "episode", season = t === "season";
   const sq = MUSIC.has(t) || t === "playlist";
@@ -225,10 +232,10 @@ function card(m, { wide = false, own = false } = {}) {
   else if (t === "movie" || t === "show") l2 = m.year || "";
   else if (t === "album") { l2 = m.parentTitle || ""; l3 = m.year || ""; }
   else if (t === "track") { l2 = m.grandparentTitle || m.originalTitle || ""; l3 = m.parentTitle || ""; }
-  else if (t === "collection") l2 = collectionText(m);
+  else if (t === "collection") l2 = plain ? itemsText(m.childCount) : collectionText(m);
   else if (t === "playlist") l2 = itemsText(m.leafCount);
   const tip = [l1, l2, l3].filter(Boolean).join(" — ");
-  return `<div class="card${wide ? " wide" : sq ? " sq" : ""}" data-key="${esc(m.ratingKey)}" data-type="${esc(t)}" title="${esc(tip)}">` +
+  return `<div class="card${wide ? (big ? " wide big" : " wide") : sq ? " sq" : ""}" data-key="${esc(m.ratingKey)}" data-type="${esc(t)}" title="${esc(tip)}">` +
     `<div class="im"${bg(pic)}>${badge(m)}${progress(m)}<div class="ov"><button class="play" data-play="1" title="${esc(m.viewOffset ? tr("Resume") : tr("Play"))}">${ICON.play}</button>` +
     (S && S.owned && (VIDEO.has(t) || t === "artist" || t === "album") ? `<button class="edit" data-edit="1" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
     `<button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button></div></div>` +
@@ -256,7 +263,7 @@ function fitRows(root = main) {
 function redrawCards(m) {
   for (const el of main.querySelectorAll(`.card[data-key="${CSS.escape(String(m.ratingKey))}"]`)) {
     const own = !!el.closest("[data-own]");
-    el.outerHTML = grid && el.closest("#grid") ? cell(m, grid.view) : card(m, { wide: el.classList.contains("wide"), own });
+    el.outerHTML = grid && el.closest("#grid") ? cell(m, grid.view) : card(m, { wide: el.classList.contains("wide"), big: el.classList.contains("big"), own });
   }
 }
 
@@ -311,7 +318,7 @@ function playRow(vids, { shuffle = false, fromFirst = false } = {}) {
   else if (!fromFirst) { start = vids.findIndex((x) => x.viewOffset); if (start < 0) start = vids.findIndex((x) => !isDone(x)); if (start < 0) start = 0; }
   PlayQueue.set(vids.slice(start + 1).map((x) => x.ratingKey));
   Music.pauseForVideo();
-  desktop.pcPlay(shuffle ? { key: String(vids[start].ratingKey), resume: false, at: 0 } : { key: String(vids[start].ratingKey), resume: true });
+  startVideo(shuffle ? { key: String(vids[start].ratingKey), resume: false, at: 0 } : { key: String(vids[start].ratingKey), resume: true });
 }
 async function playKey(key, type, { fromStart = false, shuffle = false } = {}) {
   try {
@@ -344,7 +351,7 @@ async function playKey(key, type, { fromStart = false, shuffle = false } = {}) {
     }
     Music.pauseForVideo();
     PlayQueue.endTemp();   // (what's left of a playlist or shuffle that was on)
-    desktop.pcPlay(fromStart ? { key: k, resume: false, at: 0 } : { key: k, resume: true });
+    startVideo(fromStart ? { key: k, resume: false, at: 0 } : { key: k, resume: true });
   } catch { toast(tr("Couldn't reach the server")); }
 }
 
@@ -467,18 +474,31 @@ function tracksHtml(tracks, { artist = false } = {}) {
 
 // ---- Home ------------------------------------------------------------------------------------
 async function homePage() {
-  const libs = pinnedVideoLibs();
-  const [cont, perLib, hubs] = await Promise.all([
+  // Plex's Home: Continue Watching, then a row for each pinned entry of your sidebar in its
+  // order (a library's Recently Added and the like, Recent Playlists where Playlists is),
+  // and last what's popular in your libraries.
+  const pinned = pinnedIds(), libs = pinned.filter((k) => k !== "playlists");
+  const [cont, perLib, hubs, pop] = await Promise.all([
     api("/hubs/continueWatching", { count: 30 }).catch(() => null),
     libs.length ? api("/hubs/promoted", { contentDirectoryID: libs.join(","), count: 20, excludeContinueWatching: 1 }).catch(() => null) : null,
     api("/hubs", { count: 20, excludeContinueWatching: 1 }).catch(() => null),
+    libs.length ? api("/hubs/promoted", { contentDirectoryID: libs.join(","), pinnedContentDirectoryID: libs.join(","), count: 20 }).catch(() => null) : null,
   ]);
   if (!cont && !perLib && !hubs) throw new Error("no hubs");
   const cw = mc(cont).Hub || [];
   let rest = (perLib ? mc(perLib).Hub || [] : mc(hubs).Hub || []).filter((h) => !isContinue(h) || !cw.length);
+  const lists = perLib ? (mc(hubs).Hub || []).find((h) => h.hubIdentifier === "home.playlists" && (h.Metadata || []).length) : null;
+  if (lists) rest.push(lists);
   // (in your sidebar's order, like Plex)
-  const at = (h) => { const m = (h.Metadata || [])[0]; const i = m ? libs.findIndex((k) => String(k) === String(m.librarySectionID)) : -1; return i < 0 ? 1e6 : i; };
-  if (perLib) rest = rest.map((h, i) => [h, i]).sort((a, b) => at(a[0]) - at(b[0]) || a[1] - b[1]).map((x) => x[0]);
+  const at = (h) => {
+    if (h === lists) { const i = pinned.indexOf("playlists"); return i < 0 ? 1e6 : i; }
+    const of = ((h.Metadata || [])[0] || {}).librarySectionID;   // (else by its name, "tv.recentlyadded.15": library 15)
+    const i = pinned.indexOf(String(of != null ? of : (String(h.hubIdentifier || "").match(/\.(\d+)$/) || [])[1]));
+    return i < 0 ? 1e6 : i;
+  };
+  if (perLib) rest = rest.map((h, i) => [h, i]).sort((x, y) => at(x[0]) - at(y[0]) || x[1] - y[1]).map((x) => x[0]);
+  const popular = (mc(pop).Hub || []).find((h) => h.hubIdentifier === "home.popular" && (h.Metadata || []).length);
+  if (popular) rest.push(popular);
   const html = [...cw, ...rest].map((h) => hubHtml(h)).join("");
   return { head: { title: tr("Home") }, html: html || nothing() };
 }
@@ -494,6 +514,7 @@ const PAGE = 60;
 let grid = null;   // the Library tab's list that shows: { sec, path, q, total, loaded:Set, letters, view, type, meta, sort }
 const libExtra = new Map();   // library → { at, col, pl }: how many collections and playlists it has
 const libMeta = new Map();    // library → the types the server last listed for it (the Folders view lists none)
+const libFieldTypes = new Map();   // library → what can be asked of each kind of field (Advanced Filters)
 async function libExtras(sec) {
   const have = libExtra.get(String(sec.key));
   if (have && Date.now() - have.at < 300000) return have;
@@ -557,7 +578,11 @@ async function libraryPage(key, wanted) {
   }
   if (tab === "col") {
     const cols = mc(await api(`/library/sections/${sec.key}/collections`)).Metadata || [];
-    return { head: { ...head, slider: true }, html: cols.length ? `<div class="tools"><span class="count">${cols.length}</span></div><div class="wrapgrid">${cols.map((m) => card({ ...m, type: "collection" })).join("")}</div>` : nothing() };
+    // (like Plex's: the cards right under the tabs, and the letters to jump by at the right)
+    const first = (m) => { const ch = String(m.titleSort || m.title || "").trim().charAt(0).toUpperCase(); return /[A-Z]/.test(ch) ? ch : "#"; };
+    const jumps = cols.length > 60 ? cols.map((m, i) => [first(m), i]).filter(([ch], i, all) => !i || all[i - 1][0] !== ch) : [];
+    return { head: { ...head, slider: true }, html: cols.length ? `<div class="wrapgrid colgrid" id="grid">${cols.map((m) => card({ ...m, type: "collection" }, { plain: true })).join("")}</div>` +
+      (jumps.length > 1 ? `<div class="az top">${jumps.map(([ch, i]) => `<button data-idx="${i}">${esc(ch)}</button>`).join("")}</div>` : "") : nothing() };
   }
   if (tab === "pl") {
     const lists = (mc(await api("/playlists", { sectionID: sec.key })).Metadata || []).map((p) => ({ ...p, type: "playlist" }));
@@ -575,30 +600,36 @@ async function libraryPage(key, wanted) {
   if (typeName === "folder") return folderPage(sec, head, c);
   const q = { type: TYPE_NUM[typeName] || TYPE_NUM[sec.type] || 1, includeCollections: 1, includeExternalMedia: 1, includeAdvanced: 1 };
   if (c.sort) q.sort = c.sort;
-  for (const [k, f] of Object.entries(c.filters || {})) q[k] = f.v;
-  const path = `/library/sections/${sec.key}/all`;
+  // Advanced Filters (rules you build) take the place of the picked filters
+  const adv = c.adv && Array.isArray(c.adv.rules) && c.adv.rules.length ? c.adv : null;
+  if (!adv) for (const [k, f] of Object.entries(c.filters || {})) q[k] = f.v;
+  const aq = adv ? advQuery(adv) : "";
+  const path = `/library/sections/${sec.key}/all${aq ? `?${aq}` : ""}`;
   const firstPage = mc(await api(path, { ...q, includeMeta: 1, "X-Plex-Container-Start": 0, "X-Plex-Container-Size": PAGE }));
   const meta = (firstPage.Meta && firstPage.Meta.Type) || libMeta.get(String(sec.key)) || [];
   if (meta.length) libMeta.set(String(sec.key), meta);
+  const fieldTypes = (firstPage.Meta && firstPage.Meta.FieldType) || libFieldTypes.get(String(sec.key)) || [];
+  if (fieldTypes.length) libFieldTypes.set(String(sec.key), fieldTypes);
   const type = meta.find((t) => t.type === typeName) || meta.find((t) => t.active) || meta[0] || { title: sec.title, type: typeName };
   const sort = sortNow(type, c);
   const total = Number(firstPage.totalSize ?? firstPage.size) || 0;
   const music = sec.type === "artist";
-  const mine = grid = { sec, path, q, total, loaded: new Set([0]), letters: null, view, type, meta, sort, music };
-  if (sort.key === "titleSort" && total > 120) {
+  const mine = grid = { sec, path, q, total, loaded: new Set([0]), letters: null, view, type, meta, sort, music, adv, fieldTypes };
+  if (!adv && sort.key === "titleSort" && total > 120) {
     api(`/library/sections/${sec.key}/firstCharacter`, { ...q, sort: sort.desc ? "titleSort:desc" : "titleSort" }).then((r) => { if (grid === mine) { mine.letters = mc(r).Directory || []; drawLetters(); } }).catch(() => {});
   }
   const sortTitle = ((type.Sort || []).find((s) => s.key === sort.key) || {}).title || tr("Title");
   const tb = (id, label) => `<button class="tb" data-tool="${id}">${esc(label)}${ICON.tri}</button>`;
   const ti = (id, icon, label) => `<button class="ti" data-tool="${id}" title="${esc(label)}">${icon}</button>`;
-  const tools = `<div class="tools">${tb("filter", filterLabel(c))}${meta.length > 1 ? tb("type", type.title || "") : ""}${view === "table" ? "" : tb("sort", tr("By {what}", { what: sortTitle }))}` +
+  const first1 = adv ? `<button class="tb advx" data-adv="close" title="${esc(tr("Close"))}">${ICON.xCircle}${esc(tr("Advanced Filters"))}</button>` : tb("filter", filterLabel(c));
+  const tools = `<div class="tools">${first1}${meta.length > 1 ? tb("type", type.title || "") : ""}${view === "table" ? "" : tb("sort", tr("By {what}", { what: sortTitle }))}` +
     `<span class="count">${total}</span><span class="grow"></span>` +
     (total ? ti("play", ICON.play, tr("Play")) + ti("shuffle", ICON.shuffle, tr("Shuffle")) + ti("addto", ICON.addto, tr("Add to…")) + ti("more", ICON.dotsH, tr("More")) : "") + "</div>";
   const th = (k, label, cls) => `<button class="${cls}${sort.key === k ? " on" : ""}" data-sortkey="${esc(k)}">${esc(label)}${sort.key === k ? `<i class="${sort.desc ? "dn" : "up"}">${ICON.down}</i>` : ""}</button>`;
   const header = view === "table" ? `<div class="thead"><span class="st"></span>${th("titleSort", tr("Title"), "t")}${th("year", tr("Year"), "c")}${th("duration", tr("Duration"), "c")}${th("addedAt", tr("Date Added"), "c")}<span class="more"></span></div>` : "";
   const cells = new Array(total).fill(placeholder(music, view));
   (firstPage.Metadata || []).forEach((m, i) => { cells[i] = cell(m, view); });
-  return { head: { ...head, view, slider: view === "grid" }, html: tools + (total ? `${header}<div class="grid v-${view}" id="grid">${cells.join("")}</div><div class="az" id="az"></div>` : nothing()) };
+  return { head: { ...head, view, slider: view === "grid" }, html: tools + (adv ? advPanel(mine) : "") + (total ? `${header}<div class="grid v-${view}" id="grid">${cells.join("")}</div><div class="az" id="az"></div>` : nothing()) };
 }
 // Folders: the library as its folders on the disk (the type picker's last entry)
 const folderAt = new Map();   // library → the folders you went down, [{ key, title }]
@@ -644,10 +675,11 @@ function toolMenu(kind, btn) {
       ...fs.filter((f) => f.filterType !== "boolean").map((f) => ({ l: f.title, on: !!cur[f.filter], sub: async () => {
         const vals = mc(await api(f.key)).Directory || [];
         const off = cur[f.filter] ? [{ l: tr("All"), do: () => { const n = { ...cur }; delete n[f.filter]; regrid({ filters: n }); } }, { sep: true }] : [];
-        return [...off, ...vals.slice(0, 500).map((d) => ({ l: d.title, on: !!cur[f.filter] && String(cur[f.filter].v) === String(d.key), do: () => regrid({ filters: { ...cur, [f.filter]: { v: String(d.key), l: d.title } } }) }))];
-      } }))];
+        return [...off, ...(vals.length > 12 ? [findRow()] : []), ...vals.slice(0, 2000).map((d) => ({ l: d.title, on: !!cur[f.filter] && String(cur[f.filter].v) === String(d.key), do: () => regrid({ filters: { ...cur, [f.filter]: { v: String(d.key), l: d.title } } }) }))];
+      } })),
+      ...((g.type.Field || []).length ? [{ sep: true }, { l: tr("Advanced Filters"), do: () => { const fs2 = g.type.Field; regrid({ adv: { any: false, limit: "", rules: [advRule(g, fs2.find((f) => f.key === "title") || fs2[0])] } }); } }] : [])];
   } else if (kind === "type") {
-    rows = g.meta.map((t) => ({ l: t.title, on: t.type === g.type.type, do: () => { folderAt.delete(String(g.sec.key)); regrid({ type: t.type, filters: {}, sort: "" }); } }));
+    rows = g.meta.map((t) => ({ l: t.title, on: t.type === g.type.type, do: () => { folderAt.delete(String(g.sec.key)); regrid({ type: t.type, filters: {}, sort: "", adv: null }); } }));
   } else if (kind === "sort") {
     rows = (g.type.Sort || []).map((s) => ({ l: s.title, on: s.key === g.sort.key, post: s.key === g.sort.key ? `<i class="dir ${g.sort.desc ? "dn" : "up"}">${ICON.down}</i>` : "",
       do: () => { const desc = s.key === g.sort.key ? !g.sort.desc : s.defaultDirection === "desc"; regrid({ sort: desc ? `${s.key}:desc` : s.key }); } }));
@@ -655,10 +687,15 @@ function toolMenu(kind, btn) {
     rows = VIEWS.map(([v, l]) => ({ l: tr(l), on: v === g.view, do: () => regrid({ view: v }) }));
     right = true;
   } else if (kind === "addto") {
-    const uri = `server://${S.machineId}/com.plexapp.plugins.library${g.path}?${new URLSearchParams(g.q)}`;
-    rows = [{ html: `<div class="mt">${esc(tr("Add to Playlist"))}</div>` }, { html: `<div class="state small"><div class="spin"></div></div>` }];
+    // what the list shows (as filtered) goes to a collection or a playlist; "smart" ones keep following the filters
+    const uri = gridUri(g, true);
+    rows = [
+      ...(S.owned && !g.music ? [{ l: tr("Add to Collection"), sub: () => collectionRows(g.sec.key, uri, g.q.type) },
+        { l: tr("Create Smart Collection…"), stay: true, do: () => nameBox(tr("Create Smart Collection…"), (title) => makeSmart("collection", g, title)) }, { sep: true }] : []),
+      { l: tr("Add to Playlist"), sub: () => playlistRows({ type: g.music ? "track" : "movie" }, uri) },
+      { l: tr("Create Smart Playlist…"), stay: true, do: () => nameBox(tr("Create Smart Playlist…"), (title) => makeSmart("playlist", g, title)) },
+    ];
     right = true;
-    playlistRows({ type: g.music ? "track" : "movie" }, uri).then((list) => { if (grid === g && !$("menu").hidden) { menuRows = [rows[0], ...list]; drawMenu($("menu"), menuRows); place($("menu"), r.right, r.bottom + 4, { right: true }); } }).catch(() => {});
   } else if (kind === "more") {
     rows = [{ l: tr("Play Next"), do: () => viewQueue(true) }, { l: tr("Add to Queue"), do: () => viewQueue(false) }];
     right = true;
@@ -666,6 +703,96 @@ function toolMenu(kind, btn) {
   openMenu(rows, right ? r.right : r.left, r.bottom + 4, { right });
   menuFrom = btn;
 }
+// What the Library tab lists, as an address the server understands (for a playlist or collection).
+function gridUri(g, smart = false) {
+  const q = { ...g.q };
+  if (smart) { delete q.includeCollections; delete q.includeExternalMedia; delete q.includeAdvanced; }
+  return `server://${S.machineId}/com.plexapp.plugins.library${g.path}${g.path.includes("?") ? "&" : "?"}${new URLSearchParams(q)}`;
+}
+async function makeSmart(what, g, title) {
+  const uri = gridUri(g, true);
+  const r = await (what === "collection" ? desktop.tvApiSend("POST", "/library/collections", { type: g.q.type, title, smart: 1, sectionId: g.sec.key, uri })
+    : desktop.tvApiSend("POST", "/playlists", { type: g.music ? "audio" : "video", title, smart: 1, uri })).catch(() => null);
+  toast(r ? tr("Created {name}", { name: title }) : tr("Couldn't change this"));
+  if (r) libExtra.delete(String(g.sec.key));
+}
+// ---- Advanced Filters, like Plex's: rules you build (a field, how it's asked, a value), all
+// or any of which must hold; what each field can be asked comes from the server.
+const ADV_LIST = new Set(["tag", "subtitleLanguage", "audioLanguage", "resolution"]);   // (a value picked from the server's list)
+const advOps = (g, t) => ((g.fieldTypes.find((x) => x.type === t) || {}).Operator || []);
+const advRule = (g, f) => ({ f: f.key, t: f.type, st: f.subType || "", op: (advOps(g, f.type)[0] || {}).key || "=", v: "", l: "" });
+function advQuery(adv) {
+  const parts = adv.rules.filter((r) => r.f && r.op && (r.t === "boolean" || String(r.v ?? "") !== "")).map((r) => {
+    let v = r.t === "boolean" ? "1" : String(r.v);
+    if (r.st === "duration") v = String(Math.round(Number(v) * 60000)); else if (r.st === "fileSize") v = String(Math.round(Number(v) * 1048576));
+    return `${encodeURIComponent(r.f + String(r.op).slice(0, -1))}=${encodeURIComponent(v)}`;   // (title=x, title!=x, year>>=2000 …)
+  });
+  if (!parts.length) return Number(adv.limit) > 0 ? `limit=${Number(adv.limit)}` : "";
+  return (adv.any && parts.length > 1 ? `push=1&${parts.join("&or=1&")}&pop=1` : parts.join("&")) + (Number(adv.limit) > 0 ? `&limit=${Number(adv.limit)}` : "");
+}
+function advPanel(g) {
+  const adv = g.adv, fields = g.type.Field || [];
+  const opt = (v, l, on) => `<option value="${esc(v)}"${on ? " selected" : ""}>${esc(l)}</option>`;
+  const val = (r) => {
+    if (r.t === "boolean") return "";
+    if (ADV_LIST.has(r.t)) return `<select data-adv="v" data-load="${esc(r.f)}">${opt(r.v ?? "", r.v !== "" && r.v != null ? r.l || r.v : "", true)}</select>`;
+    if (r.t === "date") return `<input data-adv="v" type="date" value="${esc(r.v || "")}">`;
+    if (r.t === "integer") return `<input data-adv="v" type="number" value="${esc(r.v ?? "")}" placeholder="${esc(r.st === "duration" ? tr("minutes") : r.st === "fileSize" ? "MB" : "")}">`;
+    return `<input data-adv="v" type="text" value="${esc(r.v || "")}">`;
+  };
+  return `<div class="adv"><div class="ar"><select data-adv="any">${opt("0", tr("Match all of the following"), !adv.any)}${opt("1", tr("Match any of the following"), !!adv.any)}</select>` +
+    `<button class="ab" data-adv="add" title="${esc(tr("Add Rule"))}">+</button></div>` +
+    adv.rules.map((r, i) => `<div class="arow" data-i="${i}"><select data-adv="f">${fields.map((f) => opt(f.key, f.title, f.key === r.f)).join("")}</select>` +
+      `<select data-adv="op">${advOps(g, r.t).map((o) => opt(o.key, o.title, o.key === r.op)).join("")}</select>${val(r)}<button class="ab" data-adv="del" title="${esc(tr("Remove Rule"))}">−</button></div>`).join("") +
+    `<div class="ar"><span class="lim">${esc(tr("Limit to"))}</span><input data-adv="limit" type="number" min="0" value="${esc(adv.limit || "")}"><span class="grow"></span>` +
+    `<button class="btn primary" data-adv="save">${esc(tr("Save As…"))}${ICON.tri}</button></div></div>`;
+}
+// (the values a field can take — genres, people, languages… — come from the server, once each)
+const advValues = new Map();
+async function loadAdvValues() {
+  const g = grid;
+  if (!g || !g.adv) return;
+  for (const sel of main.querySelectorAll(".adv select[data-load]")) {
+    const id = `${g.sec.key}:${g.q.type}:${sel.dataset.load}`;
+    let list = advValues.get(id);
+    if (!list) {
+      list = await api(`/library/sections/${g.sec.key}/${sel.dataset.load}`, { type: g.q.type }).then((r) => mc(r).Directory || [], () => []);
+      if (list.length) advValues.set(id, list);
+    }
+    if (grid !== g || !sel.isConnected) return;
+    const cur = sel.value;
+    sel.innerHTML = `<option value=""></option>` + list.slice(0, 5000).map((d) => `<option value="${esc(d.key)}"${String(d.key) === cur ? " selected" : ""}>${esc(d.title)}</option>`).join("");
+  }
+}
+const advCopy = (g) => ({ any: !!g.adv.any, limit: g.adv.limit || "", rules: g.adv.rules.map((r) => ({ ...r })) });
+function advClick(btn) {
+  const g = grid, kind = btn.dataset.adv;
+  if (kind === "close") { regrid({ adv: null }); return; }
+  if (!g.adv) return;
+  const adv = advCopy(g), fields = g.type.Field || [];
+  if (kind === "add" && fields.length) { adv.rules.push(advRule(g, fields.find((f) => f.key === "title") || fields[0])); regrid({ adv }); }
+  else if (kind === "del") {
+    adv.rules.splice(Number(btn.closest(".arow").dataset.i), 1);
+    regrid({ adv: adv.rules.length ? adv : null });
+  } else if (kind === "save") {
+    const r = btn.getBoundingClientRect();
+    openMenu([...(S.owned && !g.music ? [{ l: tr("Smart Collection…"), stay: true, do: () => nameBox(tr("Smart Collection…"), (title) => makeSmart("collection", g, title)) }] : []),
+      { l: tr("Smart Playlist…"), stay: true, do: () => nameBox(tr("Smart Playlist…"), (title) => makeSmart("playlist", g, title)) }], r.right, r.bottom + 4, { right: true });
+    menuFrom = btn;
+  }
+}
+main.addEventListener("change", (e) => {
+  const el = e.target.closest("select[data-adv], input[data-adv]");
+  if (!el || !grid || !grid.adv) return;
+  const g = grid, adv = advCopy(g), rowEl = el.closest(".arow"), r = rowEl ? adv.rules[Number(rowEl.dataset.i)] : null, kind = el.dataset.adv;
+  if (kind === "any") adv.any = el.value === "1";
+  else if (kind === "limit") adv.limit = Math.max(0, Math.floor(Number(el.value) || 0)) || "";
+  else if (r && kind === "f") { const f = (g.type.Field || []).find((x) => x.key === el.value); if (!f) return; Object.assign(r, advRule(g, f)); }
+  else if (r && kind === "op") r.op = el.value;
+  else if (r && kind === "v") { r.v = el.value; r.l = el.tagName === "SELECT" ? ((el.selectedOptions[0] || {}).textContent || "") : ""; }
+  else return;
+  regrid({ adv });
+});
 // Play / Shuffle of what the Library tab lists (as filtered and sorted): its first titles, in a row.
 async function viewItems(shuffle) {
   const g = grid;
@@ -731,48 +858,72 @@ async function loadGridPage(p) {
 }
 
 // ---- collections and playlists ----------------------------------------------------------------
+const kindCount = (n, subtype) => (subtype === "movie" ? count(n, N_("1 Movie"), N_("{n} Movies")) : subtype === "show" ? count(n, N_("1 Show"), N_("{n} Shows")) : count(n, N_("1 Item"), N_("{n} Items")));
 async function collectionPage(key) {
   const [m, kids] = await Promise.all([
     api(`/library/collections/${key}`).then(first),
-    api(`/library/collections/${key}/children`).then((r) => mc(r).Metadata || []),
+    api(`/library/collections/${key}/children`, { excludeAllLeaves: 1 }).then((r) => mc(r).Metadata || []),
   ]);
   if (!m) return { html: nothing() };
   const c = { ...m, type: "collection" };
   known.set(String(c.ratingKey), c);
+  pageItem = c;
   const sec = sections.find((s) => String(s.key) === String(m.librarySectionID));
-  return { head: libHead(sec, m), html: `<div class="hero"${bg(img(m.art, 1600, 900))}></div><div class="item"><div class="detail"><div class="pcol"><div class="poster"${bg(img(m.thumb, 484, 726))}></div></div>` +
-    `<div class="info"><h1>${esc(m.title)}</h1><div class="line"><span>${esc(itemsText(m.childCount ?? kids.length))}</span></div>` +
-    `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="collection">${ICON.play}${esc(tr("Play"))}</button>` +
-    `<button class="ib" data-playkey="${esc(m.ratingKey)}" data-type="collection" data-shuffle="1" title="${esc(tr("Shuffle"))}">${ICON.shuffle}</button></div>` +
-    `<div class="summary">${esc(m.summary || "")}</div></div></div>` +
-    `<div class="wrapgrid">${kids.filter(cardable).map((k) => card(k)).join("")}</div></div>` };
+  const years = m.minYear && m.maxYear ? (String(m.minYear) === String(m.maxYear) ? String(m.minYear) : `${m.minYear} — ${m.maxYear}`) : "";
+  const line = [m.contentRating ? `<span class="tag">${esc(m.contentRating)}</span>` : "", years ? `<span>${esc(years)}</span>` : ""].join("");
+  const acts = `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="collection">${ICON.play}${esc(tr("Play"))}</button>` +
+    `<button class="ib" data-playkey="${esc(m.ratingKey)}" data-type="collection" data-shuffle="1" title="${esc(tr("Shuffle"))}">${ICON.shuffle}</button>` +
+    (S.owned ? `<button class="ib" data-editcol="${esc(m.ratingKey)}" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
+    `<button class="ib dots" data-moreof="${esc(m.ratingKey)}" title="${esc(tr("More Actions"))}">${ICON.dotsH}</button></div>`;
+  const cards = kids.filter(cardable);
+  return { head: { ...libHead(sec, m), bgToggle: true }, html: `<div class="hero"${bg(img(m.art, 1600, 900))}></div><div class="item"><div class="detail"><div class="pcol"><div class="poster"${bg(img(m.thumb, 500, 750))}></div></div>` +
+    `<div class="info"><h1>${esc(m.title)}</h1>${line ? `<div class="line">${line}</div>` : ""}<div class="rates">${starsHtml(c)}</div>${acts}${summaryHtml(m.summary)}</div></div>` +
+    `<section class="hub"><div class="hh"><h2>${esc(kindCount(m.childCount ?? cards.length, m.subtype))}</h2></div><div class="wrapgrid">${cards.map((k) => card(k)).join("")}</div></section></div>` };
 }
 async function playlistsPage() {
   const lists = (mc(await api("/playlists")).Metadata || []).filter((p) => p.playlistType === "video" || p.playlistType === "audio").map((p) => ({ ...p, type: "playlist" }));
   return { head: { title: tr("Playlists"), sub: S.serverName || "" }, html: lists.length ? `<div class="wrapgrid" style="padding-top:8px">${lists.map((m) => card(m)).join("")}</div>` : nothing() };
 }
+// A playlist, as Plex lists it: its picture and name, then a numbered row per video (its
+// thumbnail, what it is, how long); Play / Shuffle / Edit / ⋮ stand in the bar above.
 async function playlistPage(key) {
   const [m, items] = await Promise.all([
     api(`/playlists/${key}`).then(first),
-    api(`/playlists/${key}/items`).then((r) => mc(r).Metadata || []),
+    api(`/playlists/${key}/items`, { includeExternalMedia: 1 }).then((r) => mc(r).Metadata || []),
   ]);
   if (!m) return { html: nothing() };
   const pl = { ...m, type: "playlist" };
   known.set(String(pl.ratingKey), pl);
+  pageItem = pl;
   const audio = m.playlistType === "audio";
-  const line = [itemsText(m.leafCount ?? items.length), fmtDuration(m.duration)].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join("");
-  return { head: { title: tr("Playlists"), go: "#/playlists", sub: S.serverName || "" }, tracks: audio ? items : [],
-    html: `<div class="item"><div class="detail"><div class="pcol sq"><div class="poster"${bg(img(m.composite || m.thumb, 484, 484))}></div></div>` +
-      `<div class="info"><h1>${esc(m.title)}</h1><div class="line">${line}</div>` +
-      `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="playlist">${ICON.play}${esc(tr("Play"))}</button>` +
-      `<button class="ib" data-playkey="${esc(m.ratingKey)}" data-type="playlist" data-shuffle="1" title="${esc(tr("Shuffle"))}">${ICON.shuffle}</button></div>` +
-      `<div class="summary">${esc(m.summary || "")}</div></div></div>` +
-      (audio ? tracksHtml(items, { artist: true }) : `<div class="wrapgrid">${items.filter(cardable).map((k) => card(k)).join("")}</div>`) + "</div>" };
+  const row = (x, i) => {
+    known.set(String(x.ratingKey), x);
+    const ep = x.type === "episode";
+    return `<div class="card plrow" data-key="${esc(x.ratingKey)}" data-type="${esc(x.type)}"><span class="n">${i + 1}</span>` +
+      `<div class="im"${bg(img(ep ? x.thumb || x.grandparentArt : x.art || x.thumb, 256, 144))}>${progress(x)}<div class="ov"><button class="play" data-play="1" title="${esc(tr("Play"))}">${ICON.play}</button></div></div>` +
+      `<div class="lx"><div class="t">${esc(ep ? x.grandparentTitle || x.title : x.title || "")}</div><div class="s">${esc(ep ? `S${x.parentIndex ?? "?"} · E${x.index ?? "?"} — ${x.title || ""}` : x.year || "")}</div></div>` +
+      `<span class="d">${esc(fmtTime(x.duration))}</span><button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button>` +
+      (!Number(m.smart) && x.playlistItemID ? `<button class="rm" data-plremove="${esc(x.playlistItemID)}" data-pl="${esc(m.ratingKey)}" title="${esc(tr("Remove"))}">${ICON.minusCircle}</button>` : "") + "</div>";
+  };
+  const n = m.leafCount ?? items.length;
+  const tools = `<button class="nb fillic" data-playkey="${esc(m.ratingKey)}" data-type="playlist" title="${esc(tr("Play"))}">${ICON.play}</button>` +
+    `<button class="nb" data-playkey="${esc(m.ratingKey)}" data-type="playlist" data-shuffle="1" title="${esc(tr("Shuffle"))}">${ICON.shuffle}</button>` +
+    `<button class="nb" data-web="hash" data-hash="#!/server/${esc(S.machineId)}/playlist?key=${encodeURIComponent(`/playlists/${m.ratingKey}`)}" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` +
+    `<button class="nb fillic" data-moreof="${esc(m.ratingKey)}" title="${esc(tr("More Actions"))}">${ICON.dots}</button>`;
+  return { head: { title: tr("Playlists"), go: "#/playlists", sub: S.serverName || "", crumb: m.title, extra: tools, slider: false }, tracks: audio ? items : [],
+    html: `<div class="item"><div class="detail pl"><div class="pcol sq"><div class="poster"${bg(img(m.composite || m.thumb, 484, 484))}></div></div>` +
+      `<div class="info"><h1>${esc(m.title)}</h1>${summaryHtml(m.summary)}</div></div>` +
+      `<div class="plh"><b>${esc(audio ? count(n, N_("1 Track"), N_("{n} Tracks")) : count(n, N_("1 Video"), N_("{n} Videos")))}</b><span class="grow"></span><span>${esc(fmtDuration(m.duration))}</span></div>` +
+      (audio ? tracksHtml(items, { artist: true }) : `<div class="pllist">${items.filter(cardable).map(row).join("")}</div>`) + "</div>" };
 }
 
-// ---- a title's page ----------------------------------------------------------------------------
+// ---- a title's page, as Plex lays it out -----------------------------------------------------------
+// Poster left (what's watched under it); beside it the name, its line of facts, the ratings
+// with your own stars, Play and the round of buttons, the summary, and for a film or episode
+// its video, sound and subtitles (the last two change here). Under that the rows: seasons or
+// episodes, Cast & Crew, and what the server relates to it.
 const tags = (list, n = 4) => (list || []).slice(0, n).map((t) => t.tag).filter(Boolean).join(", ");
-const libHead = (sec, m) => ({ lib: sec ? String(sec.key) : "", title: (sec && sec.title) || (m && m.librarySectionTitle) || "", sub: S.serverName || "", go: sec ? `#/lib/${sec.key}/${libChoice(sec.key).tab || "rec"}` : "" });
+const libHead = (sec, m) => ({ lib: sec ? String(sec.key) : "", actions: sec ? String(sec.key) : "", title: (sec && sec.title) || (m && m.librarySectionTitle) || "", sub: S.serverName || "", go: sec ? `#/lib/${sec.key}/${libChoice(sec.key).tab || "rec"}` : "" });
 const isSeen = (m) => (m.type === "show" || m.type === "season" ? (Number(m.leafCount) || 0) > 0 && (Number(m.viewedLeafCount) || 0) >= (Number(m.leafCount) || 0) : !!m.viewCount && !m.viewOffset);
 function streamsOf(m) {
   const part = m.Media && m.Media[0] && m.Media[0].Part && m.Media[0].Part[0];
@@ -780,75 +931,177 @@ function streamsOf(m) {
   const pick = (type) => st.filter((s) => s.streamType === type);
   return { part, media: m.Media && m.Media[0], video: pick(1), audio: pick(2), subs: pick(3) };
 }
+const longDate = (d) => {
+  const p = String(d || "").split("-").map(Number);
+  if (p.length < 3 || p.some((x) => !isFinite(x))) return d || "";
+  try { return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString(document.documentElement.lang || undefined, { year: "numeric", month: "long", day: "numeric" }); } catch { return d || ""; }
+};
+// The ratings the server holds for a title (Rating: where it's from, its value out of ten), each
+// with a small mark of my own for its source, then your own rating as five stars.
+const RMARK = {
+  imdb: '<i class="rk imdb">IMDb</i>',
+  tmdb: '<i class="rk tmdb">TMDB</i>',
+  ripe: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="8" fill="#fa320a"/><path d="M12 7.5C10.6 5 8 4.4 6.2 5.2c1.8.5 2.9 1.5 3.3 2.9zM12 7.5c.7-2.2 2.7-3.4 5-3.1-1.1.9-1.8 2-2 3.4z" fill="#00912d"/></svg>',
+  rotten: '<svg viewBox="0 0 24 24"><path d="M12 3.5l2 4.3 4.4-2-1.7 4.5 4.3 1.9-4.4 1.8 1.8 4.5-4.5-1.9-1.9 4.4-1.9-4.4-4.5 1.9 1.8-4.5-4.4-1.8 4.3-1.9-1.7-4.5 4.4 2z" fill="#0ac855"/></svg>',
+  upright: '<svg viewBox="0 0 24 24"><path d="M6.5 9.5h11l-1.5 11h-8z" fill="#fa320a"/><path d="M10 9.5l.6 11M14 9.5l-.6 11" stroke="#fff" stroke-width="1.2" fill="none"/><circle cx="8.5" cy="7" r="2.6" fill="#ffd53e"/><circle cx="12" cy="5.8" r="2.8" fill="#ffd53e"/><circle cx="15.5" cy="7" r="2.6" fill="#ffd53e"/></svg>',
+  spilled: '<svg viewBox="0 0 24 24"><path d="M4 9.5l10.5-3.3 2 10.9-7.8 2.4z" fill="#04a53c"/><circle cx="17.5" cy="16.5" r="2.2" fill="#04a53c"/><circle cx="20" cy="19.5" r="1.6" fill="#04a53c"/><circle cx="15.5" cy="20" r="1.5" fill="#04a53c"/></svg>',
+  star: '<svg viewBox="0 0 24 24"><path d="m12 3.800 2.500 5.300 5.800.7-4.300 4 1.100 5.700-5.100-2.800-5.100 2.800L8 13.800l-4.300-4 5.800-.7z"/></svg>',
+};
+function ratingsHtml(m) {
+  let list = (m.Rating || []).map((r) => ({ image: String(r.image || ""), value: Number(r.value), type: String(r.type || "") }));
+  if (!list.length) {
+    if (m.rating != null) list.push({ image: String(m.ratingImage || ""), value: Number(m.rating), type: "critic" });
+    if (m.audienceRating != null) list.push({ image: String(m.audienceRatingImage || ""), value: Number(m.audienceRating), type: "audience" });
+  }
+  return list.filter((r) => isFinite(r.value)).map((r) => {
+    const im = r.image, pct = `${Math.round(r.value * 10)}%`, who = r.type === "critic" ? tr("Critics") : tr("Audience");
+    if (/^imdb:/.test(im)) return `<span class="rt" title="IMDb ${esc(r.value.toFixed(1))}">${RMARK.imdb}${esc(r.value.toFixed(1))}</span>`;
+    if (/^themoviedb:/.test(im)) return `<span class="rt" title="TMDB ${esc(pct)}">${RMARK.tmdb}${esc(pct)}</span>`;
+    if (/^rottentomatoes:/.test(im)) {
+      const kind = im.split(".").pop();   // (ripe / rotten for critics, upright / spilled for the audience)
+      const mark = kind === "ripe" || kind === "fresh" ? RMARK.ripe : kind === "rotten" ? RMARK.rotten : kind === "spilled" ? RMARK.spilled : RMARK.upright;
+      return `<span class="rt" title="Rotten Tomatoes — ${esc(who)} ${esc(pct)}">${mark}${esc(pct)}</span>`;
+    }
+    return `<span class="rt plain" title="${esc(who)}">${RMARK.star}${esc(r.value.toFixed(1))}</span>`;
+  }).join("");
+}
+const starsOf = (m) => Math.round((Number(m.userRating) || 0) / 2);
+const starsHtml = (m) => `<span class="stars" data-ratekey="${esc(m.ratingKey)}">${[1, 2, 3, 4, 5].map((i) => `<button data-rate="${i}" class="${i <= starsOf(m) ? "on" : ""}" title="${esc(tr("Your rating: {n} of 5", { n: i }))}">${RMARK.star}</button>`).join("")}</span>`;
+// Your own rating: a star sets it, the same star again takes it away.
+async function rate(m, stars) {
+  const v = stars === starsOf(m) ? -1 : stars * 2;
+  const ok = await desktop.tvApiSend("PUT", "/:/rate", { key: m.ratingKey, identifier: "com.plexapp.plugins.library", rating: v }).then(() => true, () => false);
+  if (!ok) return toast(tr("Couldn't change this"));
+  m.userRating = v < 0 ? 0 : v;
+  for (const el of document.querySelectorAll(`.stars[data-ratekey="${CSS.escape(String(m.ratingKey))}"]`)) el.outerHTML = starsHtml(m);
+}
+// A track's name as Plex writes it: "English (DTS 5.1)", "English (ASS)".
+const streamName = (s) => { const n = s.displayTitle || s.title || s.language || "?"; return s.streamType === 3 && !/\(/.test(n) && s.codec ? `${n} (${String(s.codec).toUpperCase()})` : n; };
+// Audio / Subtitles on a title's page: which track plays (kept on the server, per file, like Plex).
+function streamMenu(m, kind, btn) {
+  const st = streamsOf(m);
+  if (!st.part) return;
+  const list = kind === "audio" ? st.audio : st.subs;
+  const set = async (id) => {
+    const ok = await desktop.tvApiSend("PUT", `/library/parts/${st.part.id}`, { [kind === "audio" ? "audioStreamID" : "subtitleStreamID"]: id, allParts: 1 }).then(() => true, () => false);
+    if (!ok) return toast(tr("Couldn't change this"));
+    route({ keepScroll: true });
+  };
+  const rows = [...(kind === "sub" ? [{ l: tr("Off"), on: !list.some((s) => s.selected), do: () => set(0) }] : []),
+    ...list.map((s) => ({ l: streamName(s), post: kind === "audio" && s.title && s.title !== s.displayTitle ? `<small>${esc(s.title)}</small>` : "", on: !!s.selected, do: () => set(s.id) }))];
+  const r = btn.getBoundingClientRect();
+  openMenu(rows, r.left, r.bottom + 4);
+  menuFrom = btn;
+}
+// The summary shows three lines; "More" opens the rest (only there when there is more).
+const summaryHtml = (text) => (text ? `<div class="summary clamp">${esc(text)}</div><button class="summore" data-summore="1" hidden><span>${esc(tr("More"))}</span>${ICON.down}</button>` : "");
+function fitSummary() {
+  for (const s of main.querySelectorAll(".summary.clamp:not(.open)")) {
+    const b = s.nextElementSibling;
+    if (b && b.dataset.summore) b.hidden = s.scrollHeight <= s.clientHeight + 2;
+  }
+}
+const epView = () => { try { return localStorage.getItem("ppd-pc-epview") === "detail" ? "detail" : "grid"; } catch { return "grid"; } };
+// An episode as a row (a season's Detail View)
+function epRow(k) {
+  known.set(String(k.ratingKey), k);
+  const facts = [tr("Episode {n}", { n: k.index ?? "?" }), k.originallyAvailableAt ? longDate(k.originallyAvailableAt) : "", fmtDuration(k.duration)].filter(Boolean).join(" · ");
+  return `<div class="card lrow dt ep" data-key="${esc(k.ratingKey)}" data-type="episode"><div class="im"${bg(img(k.thumb, 374, 210))}>${badge(k)}${progress(k)}<div class="ov"><button class="play" data-play="1" title="${esc(tr("Play"))}">${ICON.play}</button></div></div>` +
+    `<div class="lx"><div class="t">${esc(k.title || "")}</div><div class="s">${esc(facts)}</div><div class="sum">${esc(k.summary || "")}</div></div><button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button></div>`;
+}
 async function itemPage(key) {
-  const m = await api(`/library/metadata/${key}`, { includeOnDeck: 1 }).then(first);
+  const m = await api(`/library/metadata/${key}`, { includeOnDeck: 1, includeReviews: 1, includeChapters: 1 }).then(first);
   if (!m) return { html: nothing() };
   if (m.type === "track" && m.parentRatingKey) { history.replaceState(null, "", `#/item/${m.parentRatingKey}`); return itemPage(m.parentRatingKey); }
   if (m.type === "collection") { history.replaceState(null, "", `#/col/${m.ratingKey}`); return collectionPage(m.ratingKey); }
   known.set(String(m.ratingKey), m);
+  pageItem = m;
   const sec = sections.find((s) => String(s.key) === String(m.librarySectionID));
   if (m.type === "artist" || m.type === "album") return musicPage(m, sec);
-  const ep = m.type === "episode", season = m.type === "season", show = m.type === "show";
-  const [kids, related] = await Promise.all([
-    show || season ? api(`/library/metadata/${key}/children`).then((r) => mc(r).Metadata || []).catch(() => []) : [],
-    m.type === "movie" || show ? api(`/hubs/metadata/${key}/related`, { count: 12 }).then((r) => mc(r).Hub || []).catch(() => []) : [],
+  const ep = m.type === "episode", season = m.type === "season", show = m.type === "show", movie = m.type === "movie";
+  const list = (path, params) => api(path, params).then((r) => mc(r).Metadata || []).catch(() => []);
+  const [kids, hubs, sibs] = await Promise.all([
+    show || season ? list(`/library/metadata/${key}/children`, { excludeAllLeaves: 1 }) : [],
+    movie || show ? api(`/library/metadata/${key}/related`, { includeAugmentations: 1, includeExternalMetadata: 1, includeMeta: 1 }).then((r) => mc(r).Hub || []).catch(() => []) : [],
+    (season || ep) && m.parentRatingKey ? list(`/library/metadata/${m.parentRatingKey}/children`, { excludeAllLeaves: 1 }) : [],
   ]);
+  // (a related row comes with its first few; the rest is behind its address)
+  await Promise.all(hubs.slice(0, 6).map(async (h) => {
+    if (h.more && h.key && String(h.key).startsWith("/")) { const all = await list(h.key, { "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 30 }); if (all.length) h.Metadata = all; }
+  }));
   const art = img(m.art || m.grandparentArt || m.parentArt, 1600, 900);
-  const poster = ep ? img(m.thumb, 760, 428) : img(m.thumb || m.parentThumb || m.grandparentThumb, 484, 726);
-  const crumb = ep ? `<div class="crumb"><a data-go="#/item/${esc(m.grandparentRatingKey)}">${esc(m.grandparentTitle)}</a><span>›</span><a data-go="#/item/${esc(m.parentRatingKey)}">${esc(m.parentTitle || tr("Season {n}", { n: m.parentIndex }))}</a></div>`
-    : season ? `<div class="crumb"><a data-go="#/item/${esc(m.parentRatingKey)}">${esc(m.parentTitle)}</a></div>` : "";
-  const by = m.type === "movie" && tags(m.Director, 2) ? `<div class="by">${esc(tr("Directed by {name}", { name: tags(m.Director, 2) }))}</div>`
-    : ep ? `<div class="by">${esc([m.parentIndex != null ? tr("Season {n}", { n: m.parentIndex }) : "", m.index != null ? tr("Episode {n}", { n: m.index }) : ""].filter(Boolean).join(" · "))}</div>` : "";
+  const poster = ep ? img(m.thumb, 760, 428) : img(m.thumb || m.parentThumb || m.grandparentThumb, 500, 750);
+  // the name: a season and an episode stand under their show's, as Plex has it
+  const link = (k, text) => `<a data-go="#/item/${esc(k)}">${esc(text)}</a>`;
+  const h1 = ep ? link(m.grandparentRatingKey, m.grandparentTitle || "") : season ? link(m.parentRatingKey, m.parentTitle || "") : esc(m.title);
+  const sub2 = ep || season ? `<div class="sub2">${esc(m.title || "")}</div>` : "";
+  const by = movie && tags(m.Director, 2) ? `<div class="by">${esc(tr("Directed by {name}", { name: tags(m.Director, 2) }))}</div>` : "";
   const leaves = Number(m.leafCount) || 0, seen = Number(m.viewedLeafCount) || 0;
   const genres = (m.Genre || []).map((g) => g.tag).filter(Boolean);
-  const line = [
+  const span = (x) => (x ? (String(x).startsWith("<") ? x : `<span>${esc(x)}</span>`) : "");
+  const where = ep ? `<div class="line">${m.parentRatingKey ? link(m.parentRatingKey, m.parentIndex != null ? tr("Season {n}", { n: m.parentIndex }) : m.parentTitle || "") : ""}<span>${esc(m.index != null ? tr("Episode {n}", { n: m.index }) : "")}</span></div>` : "";
+  const line = season ? "" : [
     m.contentRating ? `<span class="tag">${esc(m.contentRating)}</span>` : "",
-    ep && m.originallyAvailableAt ? esc(m.originallyAvailableAt) : m.year && !season ? esc(m.year) : "",
-    m.duration && LEAF.has(m.type) ? esc(fmtDuration(m.duration)) : "",
-    show && m.childCount ? esc(count(m.childCount, N_("1 season"), N_("{n} seasons"))) : "",
-    season && leaves ? esc(count(leaves, N_("1 episode"), N_("{n} episodes"))) : "",
-    genres.length ? esc(genres.length > 3 ? tr("{list}, and more", { list: genres.slice(0, 2).join(", ") }) : genres.join(", ")) : "",
-    m.audienceRating || m.rating ? `<span class="star">★ ${esc(Number(m.audienceRating || m.rating).toFixed(1))}</span>` : "",
-  ].filter(Boolean).map((x) => (x.startsWith("<span") ? x : `<span>${x}</span>`)).join("");
+    span(ep ? longDate(m.originallyAvailableAt) : m.year),
+    span(LEAF.has(m.type) ? fmtDuration(m.duration) : ""),
+    span(genres.length > 3 ? tr("{list}, and more", { list: genres.slice(0, 2).join(", ") }) : genres.join(", ")),
+  ].join("");
   // under the poster, like Plex: watched, how much is left, or what's next
   const deck = m.OnDeck && m.OnDeck.Metadata ? (Array.isArray(m.OnDeck.Metadata) ? m.OnDeck.Metadata[0] : m.OnDeck.Metadata) : null;
   const under = isSeen(m) ? `${ICON.check}<span>${esc(tr("Watched"))}</span>`
     : m.viewOffset && m.duration ? `<span>${esc(tr("{time} left", { time: fmtDuration(m.duration - m.viewOffset) }))}</span>`
       : deck ? `<span>${esc(tr("On Deck"))} — S${esc(deck.parentIndex ?? "?")} · E${esc(deck.index ?? "?")}</span>` : "";
-  const resume = !!m.viewOffset || (show && seen > 0 && seen < leaves) || (season && seen > 0 && seen < leaves);
-  const acts = `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="${esc(m.type)}">${ICON.play}${esc(resume ? tr("Resume") : tr("Play"))}</button>` +
+  const partly = seen > 0 && seen < leaves;
+  const playText = show || season ? ((deck && deck.viewOffset) || kids.some((k) => k.viewOffset) ? tr("Resume") : partly ? tr("Next Episode") : tr("Play")) : m.viewOffset ? tr("Resume") : tr("Play");
+  const acts = `<div class="acts"><button class="playbtn" data-playkey="${esc(m.ratingKey)}" data-type="${esc(m.type)}">${ICON.play}${esc(playText)}</button>` +
     `<button class="ib${isSeen(m) ? " on" : ""}" data-watch="${esc(m.ratingKey)}" title="${esc(isSeen(m) ? tr("Mark as Unwatched") : tr("Mark as Watched"))}">${ICON.checkCircle}</button>` +
     (S.owned ? `<button class="ib" data-editkey="${esc(m.ratingKey)}" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
     `<button class="ib" data-sharekey="${esc(m.ratingKey)}" title="${esc(tr("Share…"))}">${ICON.share}</button>` +
     `<button class="ib dots" data-moreof="${esc(m.ratingKey)}" title="${esc(tr("More Actions"))}">${ICON.dotsH}</button></div>`;
+  // a film's or an episode's file: its video, and the sound and subtitles that play (pickers)
   const st = streamsOf(m);
   const media = st.media;
   const res = media && media.videoResolution ? (/^\d+$/.test(media.videoResolution) ? `${media.videoResolution}p` : String(media.videoResolution).toUpperCase()) : "";
+  const vcodec = media && media.videoCodec ? String(media.videoCodec).toUpperCase().replace(/^H26([45])$/, "H.26$1") : "";
   const selAudio = st.audio.find((s) => s.selected) || st.audio[0], selSub = st.subs.find((s) => s.selected);
-  const facts = !LEAF.has(m.type) ? "" : [
-    [tr("Video"), media ? `${res}${media.videoCodec ? ` (${String(media.videoCodec).toUpperCase()})` : ""}` : ""],
-    [tr("Audio"), selAudio ? selAudio.displayTitle || selAudio.title || "" : ""],
-    [tr("Subtitles"), st.part ? (selSub ? selSub.displayTitle || selSub.title || "" : st.subs.length ? tr("Off") : tr("None")) : ""],
-  ].filter(([, v]) => v).map(([k, v]) => `<b>${esc(k)}</b><span>${esc(v)}</span>`).join("");
+  const pick = (kind, text) => `<button class="pick" data-stream="${kind}" data-of="${esc(m.ratingKey)}">${esc(text)}${ICON.tri}</button>`;
+  const rows = (list) => { const h = list.filter(([, v]) => v).map(([k, v]) => `<b>${esc(k)}</b><span>${v}</span>`).join(""); return h ? `<div class="facts">${h}</div>` : ""; };
+  const more = (l) => { const n = (l || []).map((t) => t.tag).filter(Boolean); return n.length > 1 ? tr("{list}, and more", { list: n[0] }) : n[0] || ""; };
+  const facts = !LEAF.has(m.type) ? "" : (ep ? rows([[tr("Directed by"), esc(more(m.Director))], [tr("Written by"), esc(more(m.Writer))]]) : "") + rows([
+    [tr("Video"), media ? esc(`${res}${vcodec ? ` (${vcodec})` : ""}`) : ""],
+    [tr("Audio"), selAudio ? (st.audio.length > 1 ? pick("audio", streamName(selAudio)) : esc(streamName(selAudio))) : ""],
+    [tr("Subtitles"), st.part ? (st.subs.length ? pick("sub", selSub ? streamName(selSub) : tr("Off")) : esc(tr("None"))) : ""],
+  ]);
   let below = "";
   if (show && kids.length) {
     below += `<section class="hub" data-own="1"><div class="hh"><h2>${esc(tr("Seasons"))}</h2></div><div class="wrapgrid">${kids.filter((k) => k.type === "season").map((k) => card(k, { own: true })).join("")}</div></section>`;
   }
+  const view = season ? epView() : "";
   if (season && kids.length) {
-    below += `<section class="hub" data-own="1"><div class="hh"><h2>${esc(tr("Episodes"))}</h2></div><div class="wrapgrid">${kids.map((k) => card(k, { wide: true, own: true })).join("")}</div></section>`;
+    below += `<section class="hub" data-own="1"><div class="hh"><h2>${esc(count(kids.length, N_("1 Episode"), N_("{n} Episodes")))}</h2></div>` +
+      (view === "detail" ? `<div class="eplist">${kids.map(epRow).join("")}</div>` : `<div class="wrapgrid">${kids.map((k) => card(k, { wide: true, big: true, own: true })).join("")}</div>`) + "</section>";
   }
-  const roles = (m.Role || []).slice(0, 20);
+  // Cast & Crew: a person leads to the library's titles with them
+  const roles = (m.Role || []).slice(0, 30);
   if (roles.length) {
     below += `<section class="hub"><div class="hh"><h2>${esc(tr("Cast & Crew"))}</h2><span class="grow"></span>` +
       `<button class="pg" data-scroll="-1">${ICON.left}</button><button class="pg" data-scroll="1">${ICON.right}</button></div><div class="row">` +
-      roles.map((r) => `<div class="card round person"><div class="im"${bg(img(r.thumb, 330, 330))}></div><div class="t">${esc(r.tag)}</div><div class="s">${esc(r.role || "")}</div></div>`).join("") + "</div></section>";
+      roles.map((r) => `<div class="card round person"${sec && r.id ? ` data-person="${esc(r.id)}" data-sec="${esc(sec.key)}"` : ""} data-name="${esc(r.tag || "")}" title="${esc(r.tag || "")}"><div class="im"${bg(img(r.thumb, 330, 330))}></div><div class="t">${esc(r.tag)}</div><div class="s">${esc(r.role || "")}</div></div>`).join("") + "</div></section>";
   }
-  below += related.map((h) => hubHtml(h)).join("");
-  const title = m.title;
-  return { head: libHead(sec, m), html: `<div class="hero"${bg(art)}></div><div class="item"><div class="detail"><div class="pcol${ep ? " wide" : ""}">` +
+  below += hubs.map((h) => hubHtml(h)).join("");
+  // the bar above: the season or episode before and after this one, and all of them
+  let nav = null;
+  if ((season || ep) && sibs.length > 1) {
+    const at = sibs.findIndex((x) => String(x.ratingKey) === String(m.ratingKey));
+    nav = { prev: at > 0 ? String(sibs[at - 1].ratingKey) : "", next: at >= 0 && at < sibs.length - 1 ? String(sibs[at + 1].ratingKey) : "",
+      list: sibs.map((x) => ({ key: String(x.ratingKey), l: ep ? `${x.index ?? "?"}. ${x.title || ""}` : x.title || "", on: String(x.ratingKey) === String(m.ratingKey) })) };
+  }
+  const rates = ratingsHtml(m) + starsHtml(m);
+  return { head: { ...libHead(sec, m), bgToggle: true, nav, view, viewOf: season ? "season" : "" },
+    html: `<div class="hero"${bg(art)}></div><div class="item"><div class="detail"><div class="pcol${ep ? " wide" : ""}">` +
     `<div class="poster"${bg(poster)}>${badge(m)}${progress(m)}</div>${under ? `<div class="under">${under}</div>` : ""}</div>` +
-    `<div class="info">${crumb}<h1>${esc(title)}</h1>${by}<div class="line">${line}</div>${acts}<div class="summary">${esc(m.summary || "")}</div>` +
-    `${facts ? `<div class="facts">${facts}</div>` : ""}</div></div>${below}</div>` };
+    `<div class="info"><h1>${h1}</h1>${sub2}${by}${where}${line ? `<div class="line">${line}</div>` : ""}<div class="rates">${rates}</div>${acts}${summaryHtml(m.summary)}` +
+    `${facts ? `<div class="facts2">${facts}</div>` : ""}</div></div>${below}</div>` };
 }
 async function musicPage(m, sec) {
   const album = m.type === "album";
@@ -862,19 +1115,59 @@ async function musicPage(m, sec) {
     `<button class="ib dots" data-moreof="${esc(m.ratingKey)}" title="${esc(tr("More Actions"))}">${ICON.dotsH}</button></div>`;
   const below = album ? tracksHtml(kids)
     : `<section class="hub"><div class="hh"><h2>${esc(tr("Albums"))}</h2></div><div class="wrapgrid">${kids.filter((k) => k.type === "album").map((k) => card({ ...k, parentTitle: "" })).join("")}</div></section>`;
-  return { head: libHead(sec, m), tracks: album ? kids : [],
+  return { head: { ...libHead(sec, m), bgToggle: true }, tracks: album ? kids : [],
     html: `<div class="hero"${bg(img(m.art || m.parentArt, 1600, 900))}></div><div class="item"><div class="detail"><div class="pcol sq"><div class="poster"${bg(img(m.thumb || m.parentThumb, 484, 484))}></div></div>` +
-      `<div class="info">${crumb}<h1>${esc(m.title)}</h1><div class="line">${line}</div>${acts}<div class="summary">${esc(m.summary || "")}</div></div></div>${below}</div>` };
+      `<div class="info">${crumb}<h1>${esc(m.title)}</h1><div class="line">${line}</div><div class="rates">${starsHtml(m)}</div>${acts}${summaryHtml(m.summary)}</div></div>${below}</div>` };
 }
 
-// ---- Search ------------------------------------------------------------------------------------
+// ---- Search, like Plex's ------------------------------------------------------------------------
+// As you type, the best results drop down under the box (a row each: its picture, what it is,
+// where it's from, Play and ⋮). Enter lists them all on a page, with a chip per kind.
+const KIND = { movie: N_("Movie"), show: N_("Show"), season: N_("Season"), episode: N_("Episode"), artist: N_("Artist"), album: N_("Album"), track: N_("Track"), collection: N_("Collection"), clip: N_("Video") };
+const PIVOTS = [["top", N_("Top Results"), null], ["movie", N_("Movies"), ["movie"]], ["show", N_("Shows"), ["show"]], ["episode", N_("Episodes"), ["episode"]], ["artist", N_("Artists"), ["artist"]],
+  ["album", N_("Albums"), ["album"]], ["track", N_("Tracks"), ["track"]], ["other", N_("Other Videos"), ["clip", "collection", "season"]]];
+let searchHits = { text: "", items: [] }, searchPivot = "top";
+async function searchFor(text) {
+  if (searchHits.text === text) return searchHits.items;
+  const r = mc(await api("/library/search", { query: text, limit: 100, searchTypes: "movies,music,otherVideos,tv", includeCollections: 1, includeExternalMedia: 1 }));
+  const items = (r.SearchResult || []).map((x) => x.Metadata).filter((m) => m && cardable(m));
+  searchHits = { text, items };
+  return items;
+}
+function hitRow(m) {
+  known.set(String(m.ratingKey), m);
+  const t = m.type, sq = MUSIC.has(t);
+  const pic = t === "episode" ? m.grandparentThumb || m.thumb : t === "track" ? m.parentThumb || m.thumb : t === "season" ? m.thumb || m.parentThumb : m.thumb;
+  const bits = [t === "episode" ? `${m.grandparentTitle || ""} — S${m.parentIndex ?? "?"} · E${m.index ?? "?"}` : t === "season" || t === "album" ? m.parentTitle : t === "track" ? m.grandparentTitle : "",
+    t === "episode" || t === "track" || t === "season" ? "" : m.year, tr(KIND[t] || "")].filter(Boolean).join(" • ");
+  return `<div class="card hit${sq ? " sq" : ""}" data-key="${esc(m.ratingKey)}" data-type="${esc(t)}"><div class="im"${bg(img(pic, 120, sq ? 120 : 180))}></div>` +
+    `<div class="lx"><div class="t">${esc(m.title || "")}</div><div class="s">${esc(bits)}</div><div class="src">${esc(S.serverName || m.librarySectionTitle || "")}</div></div>` +
+    `<button class="hp" data-play="1" title="${esc(tr("Play"))}">${ICON.playCircle}</button><button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button></div>`;
+}
+let hitsToken = 0;
+function hideHits() { hitsToken++; $("hits").hidden = true; }
+async function showHits(text) {
+  const my = ++hitsToken, box = $("hits");
+  const r = $("searchBox").getBoundingClientRect();
+  box.style.left = `${Math.round(r.left)}px`;
+  const head = `<h2>${esc(tr("Top Results for “{text}”", { text }))}</h2>`;
+  if (box.hidden) { box.innerHTML = head + stateHtml('<div class="spin"></div>', "small"); box.hidden = false; }
+  let items;
+  try { if (!S) await connect(); items = await searchFor(text); } catch { items = null; }
+  if (my !== hitsToken) return;
+  box.innerHTML = head + (!items ? stateHtml(esc(tr("Couldn't reach the server")), "small") : !items.length ? stateHtml(esc(tr("No results")), "small")
+    : items.slice(0, 20).map(hitRow).join("") + (items.length > 20 ? `<button class="all" data-go="#/search/${encodeURIComponent(text)}">${esc(tr("See all results"))}</button>` : ""));
+  box.scrollTop = 0;
+}
 async function searchPage(text) {
-  const hubs = mc(await api("/hubs/search", { query: text, limit: 30 })).Hub || [];
-  const html = hubs.map((h) => {
-    const items = (h.Metadata || []).filter(cardable);
-    return items.length ? `<section class="hub"><div class="hh"><h2>${esc(h.title || "")}<small>${items.length}</small></h2></div><div class="wrapgrid">${items.map((m) => card(m)).join("")}</div></section>` : "";
-  }).join("");
-  return { head: { title: tr("Results for “{text}”", { text }) }, html: html || stateHtml(`<b>${esc(tr("No results"))}</b>`) };
+  const items = await searchFor(text);
+  const have = PIVOTS.filter(([id, , types]) => !types || items.some((m) => types.includes(m.type)));
+  if (!have.some((p) => p[0] === searchPivot)) searchPivot = "top";
+  const types = (PIVOTS.find((p) => p[0] === searchPivot) || [])[2];
+  const list = types ? items.filter((m) => types.includes(m.type)) : items;
+  const chips = have.length > 2 ? `<div class="chips">${have.map(([id, label]) => `<button class="chip${id === searchPivot ? " on" : ""}" data-pivot="${id}">${esc(tr(label))}</button>`).join("")}</div>` : "";
+  return { head: { slider: false }, html: `<h2 class="srh">${esc(tr("Top Results for “{text}”", { text }))}</h2>${chips}` +
+    (list.length ? `<div class="hitlist">${list.map(hitRow).join("")}</div>` : stateHtml(`<b>${esc(tr("No results"))}</b>`)) };
 }
 
 // ---- menus, like Plex's: the ⋮ on a card (also right-click), your account -----------------------------
@@ -935,30 +1228,61 @@ async function removeFromContinue(m) {
   if (!ok) return toast(tr("Couldn't change this"));
   route({ keepScroll: true });
 }
+// A name asked in a menu (a new playlist, a new collection): Enter makes it.
+function nameBox(label, onName) {
+  subRows = [{ html: `<div class="pin"><span>${esc(label)}</span><input type="text" id="newName" maxlength="80" placeholder="${esc(tr("Name"))}"></div>` }];
+  drawMenu($("sub"), subRows);
+  if ($("sub").hidden) { const r = $("menu").getBoundingClientRect(); place($("sub"), r.left - 242 > 8 ? r.left - 240 : r.right + 2, r.top); }
+  const inp = $("newName");
+  inp.focus();
+  inp.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || !inp.value.trim()) return;
+    const title = inp.value.trim();
+    closeMenus();
+    onName(title);
+  });
+}
+// (a long list in a menu: a box on top narrows it as you type)
+const findRow = () => ({ html: `<div class="pin"><input type="text" class="mfind" placeholder="${esc(tr("Filter"))}"></div>` });
 // Add to → your playlists of that kind, and a new one
 async function playlistRows(m, uri = itemUri(m.ratingKey)) {
   const kind = MUSIC.has(m.type) ? "audio" : "video";
-  const lists = (mc(await api("/playlists", { playlistType: kind })).Metadata || []).filter((p) => !p.smart);
+  const lists = (mc(await api("/playlists", { playlistType: kind })).Metadata || []).filter((p) => !Number(p.smart));
+  const add = async (path, method, params, name) => {
+    const r = await desktop.tvApiSend(method, path, params).catch(() => null);
+    toast(r ? tr("Added to {name}", { name }) : tr("Couldn't change this"));
+  };
   return [
-    ...lists.map((p) => ({ l: p.title, do: async () => {
-      const r = await desktop.tvApiSend("PUT", `/playlists/${p.ratingKey}/items`, { uri }).catch(() => null);
-      toast(r ? tr("Added to {name}", { name: p.title }) : tr("Couldn't change this"));
-    } })),
+    { l: tr("New Playlist…"), stay: true, do: () => nameBox(tr("New Playlist…"), (title) => add("/playlists", "POST", { type: kind, title, smart: 0, uri }, title)) },
     ...(lists.length ? [{ sep: true }] : []),
-    { l: tr("New Playlist…"), stay: true, do: () => {
-      subRows = [{ html: `<div class="pin"><span>${esc(tr("New Playlist…"))}</span><input type="text" id="newList" maxlength="80" placeholder="${esc(tr("Name"))}"></div>` }];
-      drawMenu($("sub"), subRows);
-      const inp = $("newList");
-      inp.focus();
-      inp.addEventListener("keydown", async (e) => {
-        if (e.key !== "Enter" || !inp.value.trim()) return;
-        const title = inp.value.trim();
-        closeMenus();
-        const r = await desktop.tvApiSend("POST", "/playlists", { type: kind, title, smart: 0, uri }).catch(() => null);
-        toast(r ? tr("Added to {name}", { name: title }) : tr("Couldn't change this"));
-      });
-    } },
+    ...(lists.length > 12 ? [findRow()] : []),
+    ...lists.map((p) => ({ l: p.title, do: () => add(`/playlists/${p.ratingKey}/items`, "PUT", { uri }, p.title) })),
   ];
+}
+// Add to → a library's collections (the server's owner), and a new one
+async function collectionRows(secKey, uri, typeNum) {
+  const cols = (mc(await api(`/library/sections/${secKey}/collections`)).Metadata || []).filter((c) => !Number(c.smart));
+  const add = async (path, method, params, name) => {
+    const r = await desktop.tvApiSend(method, path, params).catch(() => null);
+    toast(r ? tr("Added to {name}", { name }) : tr("Couldn't change this"));
+    if (r) libExtra.delete(String(secKey));
+  };
+  return [
+    { l: tr("New Collection…"), stay: true, do: () => nameBox(tr("New Collection…"), (title) => add("/library/collections", "POST", { type: typeNum, title, smart: 0, sectionId: secKey, uri }, title)) },
+    ...(cols.length ? [{ sep: true }] : []),
+    ...(cols.length > 12 ? [findRow()] : []),
+    ...cols.map((c) => ({ l: c.title, do: () => add(`/library/collections/${c.ratingKey}/items`, "PUT", { uri }, c.title) })),
+  ];
+}
+// Delete… of a collection or a playlist: asked first, it can't be taken back.
+async function deleteList(m) {
+  const col = m.type === "collection";
+  if (!(await confirmBox(tr("Delete {name}?", { name: m.title || "" }), col ? tr("The collection goes; its titles stay in the library. This can't be undone.") : tr("The playlist goes; its titles stay in the library. This can't be undone."), tr("Delete")))) return;
+  const ok = await desktop.tvApiSend("DELETE", col ? `/library/collections/${m.ratingKey}` : `/playlists/${m.ratingKey}`, {}).then(() => true, () => false);
+  if (!ok) return toast(tr("Couldn't change this"));
+  libExtra.clear();
+  toast(tr("Deleted {name}", { name: m.title || "" }));
+  if (location.hash === `#/col/${m.ratingKey}` || location.hash === `#/pl/${m.ratingKey}`) history.back(); else route({ keepScroll: true });
 }
 // The ⋮ menu of a title, in Plex's order. What only Plex Web can do (Watch Together, Share,
 // Refresh Metadata, Optimize, Edit…) is one step away under "More in Plex Web".
@@ -972,12 +1296,14 @@ function itemMenu(m, { inContinue = false, onOwnPage = false } = {}) {
   // (Plex's own, with its friends: its page opens with the dialog up)
   if (m.type === "movie" || m.type === "episode") rows.push({ l: tr("Watch Together…"), do: () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey, action: "together" }) });
   if (video && m.type !== "clip") rows.push({ l: tr("Share…"), do: () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey, action: "share" }) });
-  if (["movie", "episode", "season", "show"].includes(m.type)) {
+  if (["movie", "episode", "season", "show", "collection"].includes(m.type)) {
     rows.push({ l: tr("Play Next"), do: () => queueAdd(m, true) }, { l: tr("Add to Queue"), do: () => queueAdd(m, false) });
     const n = PlayQueue.items().length;
     if (n) rows.push({ l: tr("Clear the queue ({n})", { n }), do: () => { PlayQueue.clear(); toast(tr("Queue cleared")); } });
   }
-  if (video || music) rows.push({ l: tr("Add to Playlist"), sub: () => playlistRows(m) });
+  const secKey = m.librarySectionID || (grid && location.hash.startsWith(`#/lib/${grid.sec.key}/`) ? grid.sec.key : "");   // (a library's own list doesn't repeat it per title)
+  if (S && S.owned && (m.type === "movie" || m.type === "show") && secKey) rows.push({ l: tr("Add to Collection"), sub: () => collectionRows(secKey, itemUri(m.ratingKey), TYPE_NUM[m.type]) });
+  if (video || music || m.type === "collection") rows.push({ l: tr("Add to Playlist"), sub: () => playlistRows(m) });
   if (video) {
     rows.push({ sep: true });
     const all = Number(m.leafCount) || 0, seen = Number(m.viewedLeafCount) || 0;
@@ -1013,6 +1339,8 @@ function itemMenu(m, { inContinue = false, onOwnPage = false } = {}) {
   if (video && m.type !== "clip") rows.push({ l: tr("Report Issue…"), do: web("report") });
   if (leaf || m.type === "track") rows.push({ l: tr("Get Info"), do: () => showInfo(m) });
   if (!onOwnPage && m.type !== "track") rows.push({ l: tr("Open"), do: () => openItem(m.ratingKey, m.type) });
+  if (m.type === "collection" && S && S.owned) rows.push({ sep: true }, { l: tr("Edit…"), do: () => desktop.pcOpenWeb({ kind: "collection", key: m.ratingKey, action: "edit" }) }, { l: tr("Delete…"), do: () => deleteList(m) });
+  if (m.type === "playlist") rows.push({ sep: true }, { l: tr("Delete…"), do: () => deleteList(m) });
   if (video) rows.push({ l: tr("More in Plex Web"), do: () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey }) });
   while (rows.length && rows[rows.length - 1].sep) rows.pop();
   return rows.filter((r, i) => !(r.sep && rows[i - 1] && rows[i - 1].sep));
@@ -1152,13 +1480,29 @@ function drawNav() {
   $("navBack").disabled = nav ? !nav.canGoBack : false;
   $("navFwd").disabled = nav ? !nav.canGoForward : false;
 }
-function setHead({ title = "", sub = "", go: to = "", tabs = [], actions = "", view = "", slider = true } = {}) {
+// The bar over a page: where it belongs (a library and its ⋮), a library's tabs, and to the
+// right what the page offers — the background on or off, the posters' size, how a list shows,
+// the season or episode before / after this one, a playlist's Play / Shuffle / Edit / ⋮.
+let headOpt = {};
+function setHead(opt = {}) {
+  const { title = "", sub = "", go: to = "", tabs = [], actions = "", view = "", slider = true, bgToggle = false, nav = null, crumb = "", extra = "" } = opt;
+  headOpt = opt;
   $("size").hidden = !slider;
   $("viewBtn").hidden = !view;
+  $("bgBtn").hidden = !bgToggle;
+  $("bgSep").hidden = !bgToggle || (!slider && !view);
+  $("sibs").hidden = !nav;
+  if (nav) { $("prevBtn").disabled = !nav.prev; $("nextBtn").disabled = !nav.next; }
+  $("headX").innerHTML = extra;
   if (view) $("viewBtn").innerHTML = (view === "table" ? ICON.vtable : view === "detail" ? ICON.vdetail : ICON.vgrid) + ICON.down;
   $("headL").innerHTML = title ? `<span class="ht"><a${to ? ` data-go="${esc(to)}"` : ""}>${esc(title)}</a>${sub ? `<small>${esc(sub)}</small>` : ""}</span>` +
-    (actions ? `<button class="hb" data-sidemore="${esc(actions)}" title="${esc(tr("More Actions"))}">${ICON.dots}</button>` : "") : "";
+    (actions ? `<button class="hb" data-sidemore="${esc(actions)}" title="${esc(tr("More Actions"))}">${ICON.dots}</button>` : "") + (crumb ? `<span class="hcrumb">${esc(crumb)}</span>` : "") : "";
   $("headTabs").innerHTML = tabs.map((t) => `<button class="tab${t.on ? " on" : ""}" data-go="${esc(t.go)}">${esc(t.label)}</button>`).join("");
+}
+function drawBg() {
+  const off = document.body.classList.contains("nobg");
+  $("bgBtn").title = off ? tr("Show Background") : tr("Hide Background");
+  $("bgBtn").classList.toggle("on", !off);
 }
 // The posters' size (the slider top right), kept on this PC
 function setCardSize(px, save) {
@@ -1174,6 +1518,9 @@ async function route({ keepScroll = false } = {}) {
   const my = ++navToken;
   closeMenus();
   closeInfo();
+  hideHits();
+  // (the search box keeps its text only on the results page, like Plex's)
+  if (!location.hash.startsWith("#/search/") && document.activeElement !== $("search") && $("search").value) { $("search").value = ""; $("searchClear").hidden = true; }
   const hash = /^#\/(home|lib|item|col|playlists|pl|search)(\/|$)/.test(location.hash) ? location.hash : "#/home";
   if (shown && shown !== hash) scrollAt.set(shown, main.scrollTop);
   const back = keepScroll ? main.scrollTop : scrollAt.get(hash) || 0;
@@ -1202,7 +1549,7 @@ async function route({ keepScroll = false } = {}) {
     main.innerHTML = out.html;
     pageTracks = out.tracks || [];
     shown = hash;
-    fitRows(); drawLetters(); drawSide(); drawNav(); Music.mark();
+    fitRows(); drawLetters(); drawSide(); drawNav(); Music.mark(); fitSummary(); loadAdvValues();
     main.scrollTop = back;
     if (grid) gridVisible();
     $("searchClear").hidden = !$("search").value;
@@ -1257,8 +1604,34 @@ document.addEventListener("click", (e) => {
     if (it.do) it.do();
     return;
   }
-  const tool = t.closest("[data-tool]"), again = tool && menuFrom === tool && !$("menu").hidden;
+  if (!t.closest("#hits, #searchBox")) hideHits();
+  const tool = t.closest("[data-tool], [data-stream]"), again = tool && menuFrom === tool && !$("menu").hidden;
   closeMenus();
+  // a title's page: your stars, the sound / subtitles that play, the rest of its summary
+  const star = t.closest("[data-rate]");
+  if (star) { const m = itemOf(star.parentElement.dataset.ratekey); if (m) rate(m, Number(star.dataset.rate)); return; }
+  const stream = t.closest("[data-stream]");
+  if (stream) { const m = itemOf(stream.dataset.of); if (m && !again) streamMenu(m, stream.dataset.stream, stream); return; }
+  const sm0 = t.closest("[data-summore]");
+  if (sm0) { const open = sm0.previousElementSibling.classList.toggle("open"); sm0.classList.toggle("open", open); sm0.firstElementChild.textContent = open ? tr("Less") : tr("More"); return; }
+  const person = t.closest("[data-person]");
+  if (person) {
+    // (the library's titles with that person: its Library tab, filtered)
+    const sec = sections.find((x) => String(x.key) === person.dataset.sec);
+    if (sec) { saveLibChoice(sec.key, { type: sec.type, filters: { actor: { v: person.dataset.person, l: person.dataset.name || "" } }, sort: "", adv: null }); go(`#/lib/${sec.key}/all`); }
+    return;
+  }
+  const plrm = t.closest("[data-plremove]");
+  if (plrm) {
+    desktop.tvApiSend("DELETE", `/playlists/${plrm.dataset.pl}/items/${plrm.dataset.plremove}`, {}).then(() => route({ keepScroll: true }), () => toast(tr("Couldn't change this")));
+    return;
+  }
+  const edc = t.closest("[data-editcol]");
+  if (edc) { desktop.pcOpenWeb({ kind: "collection", key: edc.dataset.editcol, action: "edit" }); return; }
+  const pv = t.closest("[data-pivot]");
+  if (pv) { searchPivot = pv.dataset.pivot; scrollAt.delete(location.hash); main.scrollTop = 0; route(); return; }
+  const av = t.closest("button[data-adv]");
+  if (av && grid) { advClick(av); return; }
   // a library's toolbar, a table's header, a category, a folder
   if (tool) {
     if (again) return;
@@ -1273,7 +1646,7 @@ document.addEventListener("click", (e) => {
     // (its address is the library with that genre: /library/sections/2/all?genre=8)
     const sec = sections.find((x) => String(x.key) === curLib), filters = {};
     try { for (const [k, v] of new URL(cat.dataset.cat, "http://x").searchParams) if (k !== "type") filters[k] = { v, l: cat.dataset.title }; } catch {}
-    if (sec) { saveLibChoice(sec.key, { type: sec.type, filters, sort: "" }); go(`#/lib/${sec.key}/all`); }
+    if (sec) { saveLibChoice(sec.key, { type: sec.type, filters, sort: "", adv: null }); go(`#/lib/${sec.key}/all`); }
     return;
   }
   const fol = t.closest("[data-folder]");
@@ -1297,17 +1670,17 @@ document.addEventListener("click", (e) => {
   if (t.closest("#retry")) { S = null; route(); return; }
   if (t.closest("#sideMore")) { moreOpen = !moreOpen; drawSide(); return; }
   const web = t.closest("[data-web]");
-  if (web) { desktop.pcOpenWeb({ kind: web.dataset.web, key: web.dataset.key }); return; }
+  if (web) { desktop.pcOpenWeb({ kind: web.dataset.web, key: web.dataset.key, hash: web.dataset.hash }); return; }
   const scroll = t.closest("[data-scroll]");
   if (scroll) { const row = scroll.closest(".hub").querySelector(".row"); row.scrollBy({ left: Number(scroll.dataset.scroll) * row.clientWidth * 0.9, behavior: "smooth" }); return; }
-  const letter = t.closest("#az button");
+  const letter = t.closest(".az button");
   if (letter) { const cell = $("grid") && $("grid").children[Number(letter.dataset.idx)]; if (cell) { main.scrollTop = cell.offsetTop - 10; gridVisible(); } return; }
   const pk = t.closest("[data-playkey]");
   if (pk) { playKey(pk.dataset.playkey, pk.dataset.type, { shuffle: pk.dataset.shuffle === "1" }); return; }
   const watch = t.closest("[data-watch]");
-  if (watch) { const m = known.get(watch.dataset.watch); if (m) setWatched(m, !isSeen(m)); return; }
+  if (watch) { const m = itemOf(watch.dataset.watch); if (m) setWatched(m, !isSeen(m)); return; }
   const moreOf = t.closest("[data-moreof]");
-  if (moreOf) { const m = known.get(moreOf.dataset.moreof); const r = moreOf.getBoundingClientRect(); if (m) { e.stopPropagation(); openMenu(itemMenu(m, { onOwnPage: true }), r.left, r.bottom + 4); } return; }
+  if (moreOf) { const m = itemOf(moreOf.dataset.moreof); const r = moreOf.getBoundingClientRect(); if (m) { e.stopPropagation(); const inHead = !!moreOf.closest("#headX"); openMenu(itemMenu(m, { onOwnPage: true }), inHead ? r.right : r.left, r.bottom + 4, { right: inHead }); } return; }
   const goTo = t.closest("[data-go]");
   if (goTo) { go(goTo.dataset.go); return; }
   const row = t.closest(".tr[data-track]");
@@ -1397,25 +1770,95 @@ $("navActivity").addEventListener("click", (e) => {
 $("navSettings").addEventListener("click", () => desktop.pcOpenWeb({ kind: "hash", hash: "#!/settings/web/general" }));
 $("who").addEventListener("click", (e) => { e.stopPropagation(); if (!$("menu").hidden && menuRows.length && menuRows[0].html && menuRows[0].html.includes("mh")) closeMenus(); else accountMenu(); });
 $("size").addEventListener("input", () => setCardSize($("size").value, true));
-$("viewBtn").addEventListener("click", (e) => { e.stopPropagation(); if (menuFrom === $("viewBtn") && !$("menu").hidden) closeMenus(); else toolMenu("view", $("viewBtn")); });
+$("viewBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (menuFrom === $("viewBtn") && !$("menu").hidden) { closeMenus(); return; }
+  if (grid) { toolMenu("view", $("viewBtn")); return; }
+  if (headOpt.viewOf !== "season") return;   // (a season's episodes: as cards or as rows)
+  const r = $("viewBtn").getBoundingClientRect();
+  openMenu(VIEWS.slice(0, 2).map(([v, l]) => ({ l: tr(l), on: v === epView(), do: () => { try { localStorage.setItem("ppd-pc-epview", v); } catch {} route({ keepScroll: true }); } })), r.right, r.bottom + 4, { right: true });
+  menuFrom = $("viewBtn");
+});
 
+$("bgBtn").addEventListener("click", () => {
+  const off = document.body.classList.toggle("nobg");
+  try { localStorage.setItem("ppd-pc-bg", off ? "0" : "1"); } catch {}
+  drawBg();
+});
+$("prevBtn").addEventListener("click", () => { if (headOpt.nav && headOpt.nav.prev) go(`#/item/${headOpt.nav.prev}`); });
+$("nextBtn").addEventListener("click", () => { if (headOpt.nav && headOpt.nav.next) go(`#/item/${headOpt.nav.next}`); });
+$("sibBtn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  const n = headOpt.nav;
+  if (!n) return;
+  if (menuFrom === $("sibBtn") && !$("menu").hidden) { closeMenus(); return; }
+  const r = $("sibBtn").getBoundingClientRect();
+  openMenu(n.list.map((x) => ({ l: x.l, on: x.on, do: () => go(`#/item/${x.key}`) })), r.right, r.bottom + 4, { right: true });
+  menuFrom = $("sibBtn");
+});
+for (const el of [$("menu"), $("sub")]) {
+  el.addEventListener("input", (e) => {
+    if (!e.target.classList.contains("mfind")) return;
+    const v = e.target.value.trim().toLowerCase();
+    for (const b of el.querySelectorAll("button[data-i]")) b.hidden = !!v && !b.textContent.toLowerCase().includes(v);
+  });
+}
+
+// Select Player (the cast button), like Plex's: a video you start plays on another Plex player
+// your server knows about (a TV's Plex app, a phone) instead of here.
+let castTo = null;
+function setCast(p) {
+  castTo = p;
+  $("navCast").classList.toggle("on", !!p);
+  $("navCast").title = p ? tr("Playing on {name}", { name: p.name }) : tr("Select Player");
+}
+function startVideo(item) {
+  if (!castTo) { desktop.pcPlay(item); return; }
+  const to = castTo, k = known.get(String(item.key));
+  const fail = () => toast(tr("Couldn't start it on {name}", { name: to.name }));
+  desktop.pcCast({ id: to.id, key: String(item.key), offset: item.resume && k ? Number(k.viewOffset) || 0 : 0 }).then((ok) => (ok ? toast(tr("Playing on {name}", { name: to.name })) : fail()), fail);
+}
+$("navCast").addEventListener("click", async (e) => {
+  e.stopPropagation();
+  if (menuFrom === $("navCast") && !$("menu").hidden) { closeMenus(); return; }
+  const r = $("navCast").getBoundingClientRect();
+  const draw = (players) => {
+    openMenu([{ html: `<div class="mt">${esc(tr("Select Player"))}</div>` }, { l: tr("This Device"), on: !castTo, do: () => setCast(null) },
+      ...(players || []).map((p) => ({ l: p.name, post: p.product ? `<small>${esc(p.product)}</small>` : "", on: !!castTo && castTo.id === p.id, do: () => setCast(p) })),
+      ...(!players ? [{ html: '<div class="state small"><div class="spin"></div></div>' }] : !players.length ? [{ html: `<div class="note">${esc(tr("No other Plex players found"))}</div>` }] : [])], r.right, r.bottom + 4, { right: true });
+    menuFrom = $("navCast");
+  };
+  draw(null);
+  const players = await desktop.pcPlayers().catch(() => []);
+  if (menuFrom === $("navCast") && !$("menu").hidden) draw(Array.isArray(players) ? players : []);
+});
+
+// The search box: results drop down as you type; Enter lists them all.
 let searchTimer = null;
 $("search").addEventListener("input", () => {
   const text = $("search").value.trim();
   $("searchClear").hidden = !$("search").value;
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => {
-    if (text.length >= 2) {
-      const h = `#/search/${encodeURIComponent(text)}`;
-      if (location.hash.startsWith("#/search/")) { history.replaceState(null, "", h); route(); } else location.hash = h;
-    } else if (!text && location.hash.startsWith("#/search/")) history.back();
-  }, 320);
+  if (text.length < 2) { hideHits(); return; }
+  searchTimer = setTimeout(() => showHits(text), 280);
 });
-$("searchClear").addEventListener("click", () => { $("search").value = ""; $("searchClear").hidden = true; $("search").focus(); if (location.hash.startsWith("#/search/")) history.back(); });
+$("search").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const text = $("search").value.trim();
+  if (!text) return;
+  clearTimeout(searchTimer);
+  hideHits();
+  searchPivot = "top";
+  go(`#/search/${encodeURIComponent(text)}`);
+  $("search").blur();
+});
+$("search").addEventListener("focus", () => { const text = $("search").value.trim(); if (text.length >= 2 && !location.hash.startsWith("#/search/")) showHits(text); });
+$("searchClear").addEventListener("click", () => { clearTimeout(searchTimer); hideHits(); $("search").value = ""; $("searchClear").hidden = true; $("search").focus(); if (location.hash.startsWith("#/search/")) history.back(); });
 addEventListener("keydown", (e) => {
   const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
   if (e.key === "Escape") {
     if (!$("info").hidden) { closeInfo(); return; }
+    if (!$("hits").hidden && $("menu").hidden) { hideHits(); return; }
     if (reorder && $("menu").hidden) { setReorder(false); return; }
     if (!$("menu").hidden) { closeMenus(); return; }
     if (typing) { e.target.blur(); main.focus(); return; }
@@ -1445,7 +1888,11 @@ desktop.onPc("pc:play-failed", () => toast(tr("The built-in player couldn't play
 
 $("navMenu").innerHTML = ICON.menu; $("navBack").innerHTML = ICON.back; $("navFwd").innerHTML = ICON.fwd;
 $("navWeb").innerHTML = ICON.web; $("navSettings").innerHTML = ICON.wrench;
-$("navFull").innerHTML = ICON.full; $("navActivity").innerHTML = ICON.pulse;
+$("navFull").innerHTML = ICON.full; $("navActivity").innerHTML = ICON.pulse; $("navCast").innerHTML = ICON.cast;
+$("bgBtn").innerHTML = ICON.image; $("prevBtn").innerHTML = ICON.left; $("nextBtn").innerHTML = ICON.right; $("sibBtn").innerHTML = ICON.list + ICON.down;
+$("prevBtn").title = tr("Previous"); $("nextBtn").title = tr("Next");
+try { if (localStorage.getItem("ppd-pc-bg") === "0") document.body.classList.add("nobg"); } catch {}
+drawBg(); setCast(null);
 document.querySelector("#searchBox .ic").innerHTML = ICON.search;
 try { if (localStorage.getItem("ppd-pc-narrow")) document.body.classList.add("narrow"); } catch {}
 try { setCardSize(localStorage.getItem("ppd-pc-card") || 165, false); } catch { setCardSize(165, false); }

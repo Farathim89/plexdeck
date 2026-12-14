@@ -162,6 +162,8 @@ if (location.protocol === "file:") {
     pcOpenUrl: (url) => ipcRenderer.send("pc:open-url", url),
     pcFullscreen: () => ipcRenderer.send("pc:fullscreen"),
     pcSaveFile: (key) => ipcRenderer.invoke("pc:save-file", key),
+    pcPlayers: () => ipcRenderer.invoke("pc:players"),
+    pcCast: (what) => ipcRenderer.invoke("pc:cast", what),
     onPc: (name, cb) => {
       if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:hidden", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
@@ -411,7 +413,7 @@ function plexExtras() {
   ipcRenderer.on("plex:page-action", async (_e, { kind, action, key } = {}) => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const q = (s) => document.querySelector(s);
-    const want = kind === "library" ? `source=${key}` : encodeURIComponent(`/library/metadata/${key}`);
+    const want = kind === "library" ? `source=${key}` : encodeURIComponent(`/library/${kind === "collection" ? "collections" : "metadata"}/${key}`);
     const opener = () => (kind === "library"
       ? [...document.querySelectorAll('button[aria-label="Actions"]')].find((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.left > 280 && r.top < 140; })
       : q('[data-testid="preplay-more"]'));
@@ -422,7 +424,7 @@ function plexExtras() {
     await wait(500);   // (the page's buttons settle)
     if (!location.hash.includes(want) || !opener()) return;
     if (kind === "item" && action === "share") { const b = q('[data-testid="preplay-shareWithFriendsAction"]'); if (b) pageClick(b); return; }
-    if (kind === "item" && action === "edit") { const b = q('[data-testid="preplay-edit"]'); if (b) pageClick(b); return; }
+    if (kind !== "library" && action === "edit") { const b = q('[data-testid="preplay-edit"]'); if (b) pageClick(b); return; }
     const entry = async (re) => {
       for (let i = 0; i < 14; i++) {
         const it = [...document.querySelectorAll('[data-testid="dropdownItem"], [role="menuitem"]')].find((b) => re.test((b.textContent || "").trim()));

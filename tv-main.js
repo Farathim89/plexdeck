@@ -323,6 +323,7 @@ function openWeb(what = {}) {
   let hash = "";
   if (what.kind === "library" && id && /^\d+$/.test(String(what.key))) hash = `#!/media/${id}/com.plexapp.plugins.library?source=${what.key}`;
   else if (what.kind === "item" && id && /^\d+$/.test(String(what.key))) hash = `#!/server/${id}/details?key=${encodeURIComponent(`/library/metadata/${what.key}`)}`;
+  else if (what.kind === "collection" && id && /^\d+$/.test(String(what.key))) hash = `#!/server/${id}/details?key=${encodeURIComponent(`/library/collections/${what.key}`)}`;
   else if (what.kind === "hash" && /^#!\//.test(String(what.hash))) hash = String(what.hash);
   else hash = "#!/";
   peek = true;
@@ -330,7 +331,7 @@ function openWeb(what = {}) {
   syncPc({ focus: true });
   // What is Plex's own to do (its friends and rooms, its dialogs to edit, match, optimize, share
   // a library…): its page opens with that dialog up.
-  const ACTIONS = { item: ["together", "share", "edit", "fixmatch", "optimize", "grant", "report"], library: ["grant", "edit", "delete"] };
+  const ACTIONS = { item: ["together", "share", "edit", "fixmatch", "optimize", "grant", "report"], library: ["grant", "edit", "delete"], collection: ["edit"] };
   if (hash !== "#!/" && ACTIONS[what.kind] && ACTIONS[what.kind].includes(what.action)) {
     d.plexContents().send("plex:page-action", { kind: what.kind, action: what.action, key: String(what.key) });
   }
@@ -449,7 +450,11 @@ function init(deps) {
       // …and what PC mode's menus offer the server's owner, like Plex's: Refresh Metadata and
       // Analyze of one title; Analyze and Empty Trash of a library. (Scan Library Files and
       // Refresh All Metadata are plain requests: /library/sections/<n>/refresh.)
-      ["PUT", /^\/library\/metadata\/\d+\/(refresh|analyze)$/], ["PUT", /^\/library\/sections\/\d+\/(analyze|emptyTrash)$/]];
+      ["PUT", /^\/library\/metadata\/\d+\/(refresh|analyze)$/], ["PUT", /^\/library\/sections\/\d+\/(analyze|emptyTrash)$/],
+      // …your own star rating of a title; and collections and playlists as Plex's pages change
+      // them: add to one, make one (also "smart", from a filtered list), delete one (asked first)
+      ["PUT", /^\/:\/rate$/], ["PUT", /^\/library\/collections\/\d+\/items$/], ["POST", /^\/library\/collections$/],
+      ["DELETE", /^\/library\/collections\/\d+$/], ["DELETE", /^\/playlists\/\d+$/]];
     const m = ALLOW.some(([mm, re]) => mm === method && re.test(p)) ? method : "GET";
     const build = (s) => {
       const url = new URL(s.uri + p);
@@ -729,6 +734,35 @@ function init(deps) {
     if (fromPc(e) && typeof url === "string" && /^https:\/\/(account|www|support)\.plex\.tv(\/|\?|$)/.test(url)) openInBrowser(url);
   });
   ipcMain.on("pc:fullscreen", (e) => { if (fromPc(e)) d.toggleFullScreen(); });
+  // Select Player (the cast button), like Plex's: the Plex players your server knows about
+  // that can be told what to play…
+  ipcMain.handle("pc:players", async (e) => {
+    if (!fromPc(e)) return [];
+    try {
+      const s = await getSession();
+      const list = ((await fetchJson(`${s.uri}/clients`, s.token, 8000)).MediaContainer || {}).Server || [];
+      return list.filter((c) => c.machineIdentifier && c.machineIdentifier !== clientId() && /playback/.test(c.protocolCapabilities || ""))
+        .map((c) => ({ id: String(c.machineIdentifier), name: String(c.name || c.product || "Plex"), product: String(c.product || "") }));
+    } catch { return []; }
+  });
+  // …and one of them told to play a title: a play queue of it on the server, then Plex's
+  // remote control (playMedia), passed on by the server to that player.
+  let castCommand = 0;
+  ipcMain.handle("pc:cast", async (e, { id, key, offset } = {}) => {
+    if (!fromPc(e) || !/^\d+$/.test(String(key)) || typeof id !== "string" || !id || id.length > 200) return false;
+    try {
+      const s = await getSession();
+      const at = new URL(s.uri);
+      const uri = `server://${s.machineId}/com.plexapp.plugins.library/library/metadata/${key}`;
+      const pq = (await fetchJson(`${s.uri}/playQueues?type=video&continuous=1&own=1&uri=${encodeURIComponent(uri)}`, s.token, 15000, "POST")).MediaContainer || {};
+      if (!pq.playQueueID) return false;
+      const q = new URLSearchParams({ key: `/library/metadata/${key}`, offset: String(Math.max(0, Math.floor(Number(offset) || 0))), machineIdentifier: s.machineId,
+        address: at.hostname, port: at.port || (at.protocol === "https:" ? "443" : "80"), protocol: at.protocol.replace(":", ""), token: s.token,
+        containerKey: `/playQueues/${pq.playQueueID}?window=100&own=1`, type: "video", commandID: String(++castCommand) });
+      const res = await net.fetch(`${s.uri}/player/playback/playMedia?${q}`, { headers: { ...plexHeaders(s.token), "X-Plex-Target-Client-Identifier": id } });
+      return res.ok;
+    } catch { return false; }
+  });
   // Save File, like Plex: the title's file as it is on the server, to where you choose.
   ipcMain.handle("pc:save-file", async (e, key) => {
     if (!fromPc(e) || !/^\d+$/.test(String(key))) return false;

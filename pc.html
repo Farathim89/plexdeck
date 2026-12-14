@@ -25,6 +25,7 @@
       <span class="nsep"></span>
       <button id="navActivity" class="nb" title="Activity" translate="no" hidden></button>
       <button id="navSettings" class="nb" title="Settings" translate="no"></button>
+      <button id="navCast" class="nb" translate="no"></button>
       <button id="navWeb" class="nb" title="Plex Web page" translate="no"></button>
       <button id="who" title="Account" translate="no"></button>
     </header>
@@ -34,7 +35,7 @@
         <div id="head">
           <div id="headL" translate="no"></div>
           <div id="headTabs" translate="no"></div>
-          <div id="headR"><input id="size" type="range" min="110" max="230" step="5" title="Poster size" hidden /><button id="viewBtn" class="nb" title="Show List Styles" translate="no" hidden></button></div>
+          <div id="headR"><button id="bgBtn" class="nb" translate="no" hidden></button><span class="nsep" id="bgSep" hidden></span><input id="size" type="range" min="110" max="230" step="5" title="Poster size" hidden /><button id="viewBtn" class="nb" title="Show List Styles" translate="no" hidden></button><span id="sibs" translate="no" hidden><span class="nsep"></span><button id="prevBtn" class="nb"></button><button id="sibBtn" class="nb"></button><button id="nextBtn" class="nb"></button></span><span id="headX" translate="no"></span></div>
         </div>
         <main id="main" tabindex="-1"></main>
       </div>
@@ -53,6 +54,8 @@
       <input id="mVol" type="range" min="0" max="100" title="Volume" />
       <button id="mStop" class="nb" title="Close" translate="no">×</button>
     </footer>
+    <!-- search: the best results, under the box as you type -->
+    <div id="hits" hidden translate="no"></div>
     <div id="menu" class="menu" hidden translate="no"></div>
     <div id="sub" class="menu" hidden translate="no"></div>
     <div id="info" hidden translate="no"></div>
