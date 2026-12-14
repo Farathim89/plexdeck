@@ -604,6 +604,8 @@ function init(deps) {
   });
   // Mini player (PC mode): on / off, a bigger or smaller size, and dragging it to another corner.
   ipcMain.on("native:mini", (e, on) => { if (fromOsd(e)) setMini(on); });
+  // Full screen and back (PC mode: a double-click on the picture, its button)
+  ipcMain.on("native:fullscreen", (e) => { if (fromOsd(e) && !mini) d.toggleFullScreen(); });
   ipcMain.on("native:mini-size", (e) => {
     if (!fromOsd(e) || !mini) return;
     const m = miniPrefs();

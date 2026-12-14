@@ -726,7 +726,7 @@ const SETTINGS_PANEL = () => ({ title: tr("Settings"), rows: () => [
 // with the controller: here it's an entry in the sidebar (while there's one), a line in Settings → About,
 // a note when one is out, and TV dialogs.
 const AppUpdate = (() => {
-  let u = null, told = null, fromHere = false, shown = "";
+  let u = null, told = null, fromHere = false, restarting = false, shown = "";
   const info = () => u || {};
   // the sidebar entry, under your name; its icon also shows in the closed sidebar
   function entry() {
@@ -776,7 +776,7 @@ const AppUpdate = (() => {
   function askRestart() {
     const x = info();
     Dialog.open({ layout: "list", title: tr("PlexDeck {version} is ready to install", { version: x.version || "" }), items: [
-      { label: tr("Restart now"), action: () => desktop.tvUpdate("restart") },
+      { label: tr("Restart now"), action: () => { restarting = true; desktop.tvUpdate("restart"); } },
       { label: tr("Later: it installs when you quit PlexDeck"), action: () => {} },
     ] });
   }
@@ -785,7 +785,8 @@ const AppUpdate = (() => {
     const was = info().state;
     u = next || null;
     const x = info();
-    if (next && next.failed && fromHere) { fromHere = false; toast(tr("Couldn't download the update")); }
+    if (next && next.failed && restarting) { restarting = false; toast(tr("Couldn't start the update")); }
+    else if (next && next.failed && fromHere) { fromHere = false; toast(tr("Couldn't download the update")); }
     else if (x.state === "ready" && was !== "ready" && fromHere) { fromHere = false; if (!Player.isActive() && !nativePlaying) askRestart(); }
     else if (!quiet && x.version && x.state === "idle" && told !== x.version && S) {   // once a version, in this run
       told = x.version;
@@ -3141,12 +3142,20 @@ requestAnimationFrame(padLoop);
 // The mouse works here too: a click picks (and opens) what's under it, a right-click opens a title's
 // menu (like Y), the wheel moves up and down, the mouse's back button goes back. Its pointer shows
 // once it really moves (a nudge doesn't count) and hides again at the next key or button.
-let mouseStart = null;
+let mouseStart = null, mouseAt = null;
+// (the controls over a video started in PC mode: there the mouse is the way in, any move counts)
+const PC_PLAYER = new URLSearchParams(location.search).get("pc") === "1";
 const mouseOn = () => { document.body.classList.add("mouse"); lastInput = Date.now(); };
 addEventListener("mousemove", (e) => {
-  if (document.body.classList.contains("mouse")) { lastInput = Date.now(); return; }
+  // Not a move at all: the page changed under a resting pointer (the bar went, a menu opened)
+  const first = !mouseAt, same = !first && mouseAt[0] === e.screenX && mouseAt[1] === e.screenY;
+  mouseAt = [e.screenX, e.screenY];
+  if (same) return;
+  // (in the player a moving pointer also brings its bar up, like any video player)
+  if (document.body.classList.contains("mouse")) { lastInput = Date.now(); Player.pointer(); return; }
+  if (PC_PLAYER) { if (!first) { mouseOn(); Player.pointer(); } return; }
   if (!mouseStart || Date.now() - mouseStart[2] > 600) { mouseStart = [e.screenX, e.screenY, Date.now()]; return; }
-  if (Math.abs(e.screenX - mouseStart[0]) + Math.abs(e.screenY - mouseStart[1]) > 80) { mouseStart = null; mouseOn(); stopSaver(); }
+  if (Math.abs(e.screenX - mouseStart[0]) + Math.abs(e.screenY - mouseStart[1]) > 80) { mouseStart = null; mouseOn(); stopSaver(); Player.pointer(); }
 });
 addEventListener("click", (e) => { if (e.button === 0) clickAt(e.target, false); });
 addEventListener("contextmenu", (e) => { e.preventDefault(); clickAt(e.target, true); });

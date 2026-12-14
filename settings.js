@@ -6,6 +6,7 @@ let settings = {};
 function suffix(key, v) {
   if (key === "textSize") return `${Math.round(v)}%`;
   if (key === "defaultVolume" || key === "saverDim" || key === "playerDim") return `${Math.round(v)}%`;
+  if (key === "rewindOnResume" && v === 0) return tr("None");
   return v === 0 ? tr("at once") : tr("{n} s", { n: v });
 }
 
@@ -17,8 +18,16 @@ function renderLanguages() {
   for (const l of settings.languages) sel.append(new Option(l.name, l.code));
 }
 
+// Passout Protection: Up Next waits for OK when no button was pressed for this long
+function renderPassout() {
+  const sel = document.getElementById("passoutHours");
+  if (sel.options.length) return;
+  sel.append(new Option(tr("Off"), "0"));
+  for (const n of [1, 2, 3, 4]) sel.append(new Option(n === 1 ? tr("After 1 hour") : tr("After {n} hours", { n }), String(n)));
+}
 function render() {
   renderLanguages();
+  renderPassout();
   for (const el of document.querySelectorAll("[data-key]")) {
     const key = el.dataset.key;
     const v = settings[key];

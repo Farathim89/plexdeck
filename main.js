@@ -169,11 +169,15 @@ function loadConfig() {
     // TV mode's screensaver, for a profile that never chose its libraries: installs from before
     // 5.3.23 keep showing the libraries pinned in the sidebar; new ones show none (just the clock).
     if (!("saverPinned" in saved)) cfg.saverPinned = true;
-    if (Object.keys(added).length || !("saverPinned" in saved)) writeJson(dataFile("config.json"), cfg);
+    // Minimise keeps the taskbar button (5.8.2): going to the tray used to be on for everyone and
+    // read as "the icon is gone". Turned off once; Settings → Minimise to the tray brings it back.
+    const trayOff = !saved.trayOffOnce;
+    if (trayOff) Object.assign(cfg, { minimizeToTray: false, trayOffOnce: true });
+    if (Object.keys(added).length || !("saverPinned" in saved) || trayOff) writeJson(dataFile("config.json"), cfg);
     return cfg;
   }
   const imported = fromOldConfig();
-  const cfg = { ...DEFAULTS, ...imported, importedOldSettings: Object.keys(imported).length > 0, saverPinned: false };
+  const cfg = { ...DEFAULTS, ...imported, importedOldSettings: Object.keys(imported).length > 0, saverPinned: false, trayOffOnce: true };
   writeJson(dataFile("config.json"), cfg);
   return cfg;
 }
@@ -554,8 +558,8 @@ function createWindow() {
     applyStartFlags(process.argv, false);
     focusInUse();
   });
-  // ✕ quits PlexDeck (it used to hide to the tray). Minimise goes to the tray instead (Settings:
-  // Minimise to the tray, on by default): no taskbar button, music keeps playing.
+  // ✕ quits PlexDeck (it used to hide to the tray). Minimise is Windows' own, to the taskbar; with
+  // Settings → Minimise to the tray (off by default) it goes to the tray instead: no taskbar button.
   win.on("close", () => {
     saveWindowState();
     if (!isQuitting) app.quit();   // (also with another window of ours open: Settings, the track tool)
@@ -850,12 +854,32 @@ async function askToRestart() {
 }
 function restartToUpdate() {
   if (updateState !== "ready") return;
+  if (folderMode) {
+    // (only quit once the helper that swaps the files really runs: else PlexDeck would close
+    // and never come back)
+    if (!runFolderUpdate(true)) { updateHelperFailed(); return; }
+    isQuitting = true;
+    saveWindowState();
+    config = { ...config, updatedFrom: app.getVersion() };
+    writeJson(dataFile("config.json"), config);
+    setTimeout(() => app.quit(), 100);
+    return;
+  }
   isQuitting = true;
   saveWindowState();
   config = { ...config, updatedFrom: app.getVersion() };
   writeJson(dataFile("config.json"), config);
-  if (folderMode) { runFolderUpdate(true); setTimeout(() => app.quit(), 300); return; }
   setImmediate(() => getUpdater().quitAndInstall(true, true));   // quiet install, then start again
+}
+// The helper didn't start (PowerShell blocked on this PC?): stay open and say so.
+async function updateHelperFailed() {
+  sendUpdateToTitleBar({ failed: true });
+  if (tv.mode() === "tv" || !win || win.isDestroyed()) return;   // (TV mode says it itself)
+  const { response } = await dialog.showMessageBox(win, {
+    type: "warning", title: tr("Update"), message: tr("Couldn't start the update"),
+    detail: tr("You can download it from GitHub instead."), buttons: [tr("Open download page"), tr("Close")], defaultId: 0, cancelId: 1,
+  });
+  if (response === 0) openUpdatePage();
 }
 
 // ---- the portable folder's own update ---------------------------------------------
@@ -929,7 +953,7 @@ function folderUpdateScript({ zip, tmp, dest, exe, restart, args = [], marker })
     "} finally { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }";
 }
 function runFolderUpdate(restart) {
-  if (!folderUpdate) return;
+  if (!folderUpdate) return false;
   // Started again the way it is now: hidden stays hidden, and full screen / TV mode come back
   // (a TV front end like MediaDeck starts PlexDeck with --fullscreen --tv)
   const args = process.argv.includes("--hidden") ? ["--hidden"] : [];
@@ -939,10 +963,27 @@ function runFolderUpdate(restart) {
     zip: folderUpdate.zip, tmp: path.join(updateDir(), "unpacked"), dest: exeDir, exe: process.execPath, restart, args,
     marker: path.join(updateDir(), "updating"),
   });
-  folderUpdate = null;
-  require("child_process").spawn("powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-    { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  // The helper is a PowerShell of its own that outlives us, started by a first, short one
+  // (Start-Process, hidden). It used to be started straight from here, "detached": such a
+  // PowerShell has no console, and on newer Windows 11 it ends at once without running anything —
+  // PlexDeck closed and never came back. We wait for the first one (a moment) and then for the
+  // helper's own sign of life (its marker file), so we know it runs before we quit.
+  const enc = (text) => Buffer.from(text, "utf16le").toString("base64");
+  const marker = path.join(updateDir(), "updating");
+  try { fs.unlinkSync(marker); } catch {}
+  const launcher = "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList " +
+    `'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(script)}'`;
+  let started = false;
+  try {
+    const r = require("child_process").spawnSync("powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc(launcher)],
+      { stdio: "ignore", windowsHide: true, timeout: 20000 });
+    started = !r.error && r.status === 0;
+    for (let i = 0; started && i < 100 && !fs.existsSync(marker); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    started = started && fs.existsSync(marker);
+  } catch {}
+  if (started) folderUpdate = null;
+  return started;
 }
 // Downloaded but you chose Later: it goes in when you quit (without starting again).
 app.on("will-quit", () => { if (folderUpdate && updateState === "ready") runFolderUpdate(false); });
@@ -1307,6 +1348,7 @@ app.whenReady().then(() => {
     preload: PRELOAD,
     tvView: () => tv.view(),
     onShortcut,
+    toggleFullScreen,
     // Where the video goes: everything under our title bar (all of it in full screen).
     contentBounds: () => {
       const b = win.getContentBounds();

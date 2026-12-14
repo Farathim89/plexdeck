@@ -133,6 +133,7 @@ if (location.protocol === "file:") {
     nativeMiniSize: () => ipcRenderer.send("native:mini-size"),
     nativeMiniDrag: (dx, dy) => ipcRenderer.send("native:mini-drag", { dx, dy }),
     nativeMiniDrop: () => ipcRenderer.send("native:mini-drop"),
+    nativeFullScreen: () => ipcRenderer.send("native:fullscreen"),
     tvHomeUsers: () => ipcRenderer.invoke("tv:home-users"),
     tvSwitchUser: (uuid, pin) => ipcRenderer.invoke("tv:switch-user", { uuid, pin }),
     tvPlay: (item) => ipcRenderer.send("tv:play", item),

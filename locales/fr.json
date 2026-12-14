@@ -833,5 +833,6 @@
   "Your browser has opened. Sign in to Plex there, and TV mode goes on by itself.": "Votre navigateur s'est ouvert. Connectez-vous à Plex là-bas et le mode TV continuera tout seul.",
   "Open in": "Ouvrir dans",
   "Default ({browser})": "Par défaut ({browser})",
-  "Default browser": "Navigateur par défaut"
+  "Default browser": "Navigateur par défaut",
+  "Couldn't start the update": "Impossible de lancer la mise à jour"
 }

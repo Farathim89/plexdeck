@@ -187,7 +187,7 @@ const Player = (() => {
     { label: "720p HD", sub: "2 Mbps", bitrate: 2000, res: "1280x720" },
     { label: "480p", sub: "1.5 Mbps", bitrate: 1500, res: "720x480" },
   ];
-  const TOP = ["chapters", "mini", "quality", "audio", "subs", "more"];   // the row above the bar, left to right
+  const TOP = ["chapters", "mini", "quality", "audio", "subs", "more", "full"];   // the row above the bar, left to right
   const topVisible = () => TOP.filter((b) => !buttonOff(b));
   // leaving the bar drops a move you didn't confirm (it used to jump there a moment later)
   function cancelScrub() { clearTimeout(scrubTimer); scrub = null; }
@@ -546,10 +546,27 @@ const Player = (() => {
     $("player").classList.add("osd");
     if (focusButtons) zone = 0;
     draw();
-    clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => { if (!video().paused && !menu) hideControls(); }, 5000);
+    armHide();
   }
-  function hideControls() { controls = false; scrub = null; $("player").classList.remove("osd"); draw(); }
+  // They go after 5 s without a key or a mouse move — but stay while the pointer rests on them
+  const pointerOnBars = () => document.body.classList.contains("mouse") && !!document.querySelector(".pbottom:hover, .ptop:hover");
+  function armHide() {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (video().paused || menu) return;
+      if (seekDrag || pointerOnBars()) return armHide();
+      hideControls();
+    }, 5000);
+  }
+  // (the pointer goes with them: the next real move of the mouse brings both back)
+  function hideControls() { controls = false; scrub = null; $("player").classList.remove("osd"); document.body.classList.remove("mouse"); draw(); }
+  // The mouse moved (tv.js: a real move, not a nudge): the bar shows, like with a key
+  let pointerAt = 0;
+  function pointer() {
+    if (!active || mini || menu || Date.now() - pointerAt < 250) return;
+    pointerAt = Date.now();
+    if (controls) armHide(); else showControls(false);
+  }
   function draw() {
     const pos = scrub != null ? scrub : position(), d = duration();
     $("pTime").textContent = fmt(pos);
@@ -567,7 +584,7 @@ const Player = (() => {
     drawSkip();
     $("bChapters").hidden = !(meta && meta.Chapter && meta.Chapter.length);
     document.querySelector('.pb[data-b="quality"]').hidden = mpvMode;
-    $("bMini").hidden = !(mpvMode && FROM_PC);
+    $("bMini").hidden = $("bFull").hidden = !(mpvMode && FROM_PC);
   }
   const ICONS = {
     play: '<svg viewBox="0 0 24 24"><path d="M7 4l14 8-14 8z"/></svg>',
@@ -588,6 +605,7 @@ const Player = (() => {
     if (name === "quality") return qualityMenu(null);
     if (name === "more") return settingsMenu();
     if (name === "mini") return setMini(true);
+    if (name === "full") return window.ppDesktop.nativeFullScreen();
     if (name === "chapters") return openMenu(tr("Chapters"), (meta.Chapter || []).map((c, i) => ({ label: `${c.tag || tr("Chapter {n}", { n: i + 1 })}  ·  ${fmt(c.startTimeOffset / 1000)}`, value: c.startTimeOffset / 1000, selected: false })), (t) => seekTo(t));
   }
   // Audio / subtitles: the same per-file choice the audio & subtitle tool makes, then restart here.
@@ -691,6 +709,83 @@ const Player = (() => {
     if (el) el.scrollIntoView({ block: "nearest" });
   }
   function closeMenu() { menu = null; $("pMenu").hidden = true; showControls(); }
+
+  // ---- the mouse -----------------------------------------------------------------------------
+  // All the controller does, by mouse (a video started in PC mode has no other way in): a click
+  // on the picture pauses, a double-click is full screen (PC mode), the bar seeks on a click or a
+  // drag and shows the time under the pointer, the menus pick on a click (a right-click goes
+  // back, a click beside them closes them), Up Next plays on a click, ← in the corner goes back.
+  let seekDrag = false;
+  function wireMouse() {
+    const P = $("player"), seek = document.querySelector(".pseek"), bar = $("pBar"), tip = $("pTip"), list = $("pMenuList");
+    const OWN = ".pbottom, .ptop, #pSkip, #pUpNext, #pMenu";   // (these have clicks of their own)
+    const timeAt = (e) => { const r = bar.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))) * duration(); };
+    const showTip = (e) => {
+      const d = duration();
+      if (!d) { tip.hidden = true; return; }
+      const t = timeAt(e);
+      tip.textContent = fmt(t); tip.style.left = `${(t / d) * 100}%`; tip.hidden = false;
+    };
+    // the bar
+    seek.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !duration()) return;
+      seekDrag = true;
+      seek.setPointerCapture(e.pointerId);
+      clearTimeout(scrubTimer);
+      zone = 0; scrub = timeAt(e);
+      showTip(e); draw();
+    });
+    seek.addEventListener("pointermove", (e) => { showTip(e); if (seekDrag) { scrub = timeAt(e); draw(); } });
+    const drop = (go) => {
+      if (!seekDrag) return;
+      seekDrag = false;
+      const t = scrub;
+      scrub = null;
+      if (go && t != null) seekTo(t);
+      draw(); armHide();
+    };
+    seek.addEventListener("pointerup", () => drop(true));
+    seek.addEventListener("pointercancel", () => drop(false));
+    seek.addEventListener("pointerleave", () => { if (!seekDrag) tip.hidden = true; });
+    // the picture (a moment's wait in PC mode, so a double-click doesn't pause and play again)
+    let clickTimer = null;
+    P.addEventListener("click", (e) => {
+      if (e.button !== 0 || !active || mini) return;
+      lastAct = Date.now();
+      if (e.target.closest(OWN)) return;   // (a button's own click may just have opened a menu)
+      if (menu) { closeMenu(); return; }
+      clearTimeout(clickTimer);
+      if (e.detail > 1 && mpvMode && FROM_PC) return;   // (the 2nd click of a double-click: full screen)
+      clickTimer = setTimeout(() => { if (active && !mini && !menu) { togglePause(); showControls(false); } }, mpvMode && FROM_PC ? 220 : 0);
+    });
+    P.addEventListener("dblclick", (e) => {
+      if (e.button !== 0 || !active || mini || menu || !(mpvMode && FROM_PC) || e.target.closest(OWN)) return;
+      clearTimeout(clickTimer);
+      window.ppDesktop.nativeFullScreen();
+    });
+    P.addEventListener("contextmenu", () => { if (active && menu) menuBack(); });
+    // the menus: the row under the pointer is the one in focus (only its look changes: a new
+    // list under a pressed button would lose the click)
+    let at = [0, 0];
+    list.addEventListener("mousemove", (e) => {
+      if (!menu || (e.screenX === at[0] && e.screenY === at[1])) return;   // (the list moved, not the mouse)
+      at = [e.screenX, e.screenY];
+      const el = e.target.closest(".pm"), i = el ? [...list.children].indexOf(el) : -1;
+      if (i < 0 || i === menu.focus) return;
+      menu.focus = i;
+      [...list.children].forEach((x, k) => x.classList.toggle("focus", k === i));
+    });
+    list.addEventListener("click", (e) => {
+      const el = e.target.closest(".pm");
+      if (e.button !== 0 || !el || !menu) return;
+      e.stopPropagation();   // (the picture's click would take the new list for "beside the menu")
+      menu.focus = [...list.children].indexOf(el);
+      act("OK");
+    });
+    $("pMenuTitle").addEventListener("click", (e) => { if (menu) { e.stopPropagation(); menuBack(); } });
+    $("pUpNext").addEventListener("click", () => { if (active && !$("pUpNext").hidden) playNext(); });
+    $("pBack").addEventListener("click", () => { if (active) close(); });
+  }
 
   // ---- Skip Intro / Credits, Up Next --------------------------------------------------------
   function markerCheck() {
@@ -866,7 +961,7 @@ const Player = (() => {
     if (name === "quality") return mpvMode;
     if (name === "next") return !nextEp;
     if (name === "prev") return !(meta && meta.type === "episode");
-    if (name === "mini") return !(mpvMode && FROM_PC);
+    if (name === "mini" || name === "full") return !(mpvMode && FROM_PC);
     return false;
   }
 
@@ -910,12 +1005,17 @@ const Player = (() => {
   function init(c) {
     ctx = c;
     wireEvents($("video"));
-    document.querySelectorAll("#pButtons .pb").forEach((el) => el.addEventListener("click", () => { if (el.dataset.b === "play") zone = 0; else { zone = 1; btn = TOP.indexOf(el.dataset.b); } pressButton(el.dataset.b); }));
+    document.querySelectorAll("#pButtons .pb").forEach((el) => el.addEventListener("click", () => {
+      if (buttonOff(el.dataset.b)) return;
+      if (el.dataset.b === "play") zone = 0; else { zone = 1; btn = TOP.indexOf(el.dataset.b); }
+      pressButton(el.dataset.b);
+    }));
     $("pSkip").addEventListener("click", () => doSkip());
+    wireMouse();
     wireMini();
   }
 
-  return { init, open, close, act, wheel, isActive: () => active };
+  return { init, open, close, act, wheel, pointer, isActive: () => active };
 })();
 
 // ---- the play queue, like Plex's: Play Next / Add to Queue, and Shuffle ----------------------
