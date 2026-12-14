@@ -432,7 +432,7 @@ const Player = (() => {
     $("pSpinner").hidden = false;
     document.body.classList.add("playing");
     const m = (mc(await ctx.api(`/library/metadata/${item.key}`, { includeMarkers: 1, includeChapters: 1 })).Metadata || [])[0];
-    if (!m) { close(false); return; }
+    if (!m) { close(false, "the server didn't give the item"); return; }
     // Play Version: the chosen one goes first (everything here plays Media[0]); the server's
     // own number for it is what the converted stream asks for
     mediaIdx = 0;
@@ -502,7 +502,8 @@ const Player = (() => {
     syncPlaylist();
   }
   let prevEp = null, mediaIdx = 0;
-  function close(changed = true) {
+  // why: what closed it, for the player log ("Back: key Escape", "the back arrow", "the video ended"…)
+  function close(changed = true, why = "") {
     if (!active) return;
     PlayQueue.endShuffle();
     timeline("stopped");
@@ -512,7 +513,7 @@ const Player = (() => {
     const old = session; session = null;
     if (mpvMode) {
       // The native player lives in its own layer: closing it takes us back to TV mode.
-      window.ppDesktop.nativeClose(changed);
+      window.ppDesktop.nativeClose(changed, why);
       return;
     }
     if (hls) { hls.destroy(); hls = null; }
@@ -525,7 +526,7 @@ const Player = (() => {
     ctx.onClose(changed);
   }
   function playNext() {
-    if (!nextEp) return close();
+    if (!nextEp) return close(true, "next: no next episode");
     const n = nextEp;
     if (nextQueued) PlayQueue.drop(n.ratingKey);
     timeline("stopped");
@@ -654,7 +655,7 @@ const Player = (() => {
       const m = b.dataset.m;
       if (m === "play") togglePause();
       else if (m === "full") setMini(false);
-      else if (m === "close") close();
+      else if (m === "close") close(true, "the mini player's close button");
       else if (m === "size") window.ppDesktop.nativeMiniSize();
       drawMini();
     }));
@@ -784,7 +785,7 @@ const Player = (() => {
     });
     $("pMenuTitle").addEventListener("click", (e) => { if (menu) { e.stopPropagation(); menuBack(); } });
     $("pUpNext").addEventListener("click", () => { if (active && !$("pUpNext").hidden) playNext(); });
-    $("pBack").addEventListener("click", () => { if (active) close(); });
+    $("pBack").addEventListener("click", () => { if (active) close(true, "the back arrow (mouse)"); });
   }
 
   // ---- Skip Intro / Credits, Up Next --------------------------------------------------------
@@ -883,7 +884,7 @@ const Player = (() => {
       if (name === "Up" || name === "Down") { showControls(); return true; }
       if (name === "L1") { playPrev(); return true; }
       if (name === "R1") { if (nextEp) playNext(); return true; }
-      if (name === "Back") { close(); return true; }
+      if (name === "Back") { const from = window.ppInputFrom; window.ppInputFrom = ""; close(true, `Back: ${from || "not a key, controller or mouse button"}`); return true; }
       if (name === "Start") { showControls(); pressButton("subs"); return true; }
       return true;
     }
@@ -998,8 +999,8 @@ const Player = (() => {
       const passout = Number(pr.passoutHours) || 0;
       const waitForOk = pr.autoPlay === false || sleepEnd || (passout && Date.now() - lastAct > passout * 3600000);
       if (nextEp && !upNextCancelled && !waitForOk) playNext();
-      else if (nextEp && !upNextCancelled && !$("pUpNext").hidden) { if (sleepEnd) { sleepEnd = false; close(); } }   // Up Next stays, waiting for OK
-      else close();
+      else if (nextEp && !upNextCancelled && !$("pUpNext").hidden) { if (sleepEnd) { sleepEnd = false; close(true, "the video ended (sleep timer)"); } }   // Up Next stays, waiting for OK
+      else close(true, "the video ended");
     });
   }
   function init(c) {

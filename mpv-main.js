@@ -635,9 +635,10 @@ function init(deps) {
     place();
   });
   // Our controls closed the player: back to TV mode.
-  ipcMain.on("native:close", (e, changed) => {
+  ipcMain.on("native:close", (e, changed, why) => {
     if (!fromOsd(e)) return;
-    plog("close: from the controls");
+    const f = BrowserWindow.getFocusedWindow();
+    plog(`close: from the controls${why ? ` — ${why}` : ""} (in front: ${f === osd ? "the player" : f === d.win() ? "PlexDeck's window" : f ? "another PlexDeck window" : "another program"})`);
     stop();
     if (origin === "pc") { const wc = d.plexContents(); wc.focus(); wc.send("plex:native-closed"); }
     else d.onClosed(!!changed);

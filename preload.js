@@ -135,7 +135,7 @@ if (location.protocol === "file:") {
     nativeCmd: (command) => ipcRenderer.invoke("native:cmd", command),
     onNative: (cb) => ipcRenderer.on("native:event", (_e, m) => cb(m)),
     onNativeItem: (cb) => ipcRenderer.on("native:item", (_e, item) => cb(item)),
-    nativeClose: (changed) => ipcRenderer.send("native:close", changed),
+    nativeClose: (changed, why) => ipcRenderer.send("native:close", changed, String(why || "").slice(0, 160)),
     nativeFallback: (item) => ipcRenderer.send("native:fallback", item),
     nativeFps: (fps) => ipcRenderer.send("native:fps", fps),
     nativePrepare: (v) => ipcRenderer.invoke("native:prepare", v),
@@ -334,6 +334,34 @@ function plexExtras() {
       return users[0] && users[0].authToken;
     } catch { return null; }
   }
+  // Close Plex's player: show its controls, press Close; again until it's gone. Gives the tries.
+  let closingPlex = false;
+  async function closePlexPlayer() {
+    if (closingPlex) return 0;
+    closingPlex = true;
+    let i = 0;
+    try {
+      for (; i < 10 && inPlayerNow(); i++) {
+        wakeControls();
+        await new Promise((r) => setTimeout(r, 400));
+        const close = [...document.querySelectorAll('button[aria-label="Close Player"]')].find(visible);
+        if (close) realClick(close);
+        await new Promise((r) => setTimeout(r, 600));
+      }
+    } finally { closingPlex = false; }
+    return i;
+  }
+  // PlexDeck's player closed. Plex's own player may still be open under it (its Close didn't
+  // take at the hand-over): it must not be what you land in, playing where it was left. It
+  // closes now; if it won't, at least its sound is back on.
+  ipcRenderer.on("plex:native-closed", async () => {
+    if (!inPlayerNow() || !handedOver) return;
+    for (const x of document.querySelectorAll("video")) { try { x.pause(); } catch {} }
+    const tries = await closePlexPlayer();
+    const still = inPlayerNow();
+    if (still) for (const x of document.querySelectorAll("video")) x.muted = false;
+    ipcRenderer.send("plex:handover-closed", { closed: !still, tries, after: true });
+  });
   async function handOver() {
     if (handing || gaveUp || !inPlayerNow() || /\/provider\//.test(location.hash)) return;
     if (!(await ipcRenderer.invoke("native:pc-enabled").catch(() => false))) return;
@@ -365,14 +393,8 @@ function plexExtras() {
       handedOver = true;   // once per playback
       moved = true;
       ipcRenderer.send("native:play-from-pc", { key: found.key, at, media: found.media || null });
-      // Close Plex's player: show its controls, press Close; again until it's gone.
-      for (let i = 0; i < 10 && inPlayerNow(); i++) {
-        wakeControls();
-        await new Promise((r) => setTimeout(r, 400));
-        const close = [...document.querySelectorAll('button[aria-label="Close Player"]')].find(visible);
-        if (close) realClick(close);
-        await new Promise((r) => setTimeout(r, 600));
-      }
+      const tries = await closePlexPlayer();
+      ipcRenderer.send("plex:handover-closed", { closed: !inPlayerNow(), tries });
     } finally {
       // staying in Plex's player: its sound back on (the <video> may be a new one by now)
       if (!moved && !wasMuted) for (const x of new Set([v, document.querySelector("video")])) if (x) x.muted = false;

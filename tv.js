@@ -3089,6 +3089,7 @@ addEventListener("keydown", (e) => {
   const action = e.ctrlKey || e.altKey || e.metaKey ? null : TvKeys.map(myKeys()).get(TvKeys.name(e.key));
   // The quit menu (Esc), from anywhere; again: it closes. In the player it stops the video (Back),
   // as Esc always did there.
+  window.ppInputFrom = `key ${e.key === " " ? "Space" : e.key}`;   // (the player log says what closed it)
   if (action === "Quit") {
     e.preventDefault();
     if (OSD || Player.isActive() || nativePlaying || overlayOpen) { act("Back"); return; }
@@ -3131,7 +3132,7 @@ function padLoop() {
   for (const n of down) {
     const name = n === "A" ? "OK" : n === "B" || n === "Back" ? "Back" : n;
     const vol = n === "VolUp" || n === "VolDown";   // the right stick: held, the volume keeps moving
-    if (!held.has(n)) { held.set(n, now + (vol ? 300 : 380)); act(name); }
+    if (!held.has(n)) { held.set(n, now + (vol ? 300 : 380)); window.ppInputFrom = `controller ${n} (${pads.filter((p) => p.pressed.includes(n)).map((p) => `${p.layout} · ${p.id.slice(0, 40)}`).join(" + ")})`; act(name); }
     else if ((vol || ["Up", "Down", "Left", "Right"].includes(n)) && now >= held.get(n)) { held.set(n, now + (vol ? 80 : 110)); act(name); }
   }
   for (const n of [...held.keys()]) if (!down.has(n)) held.delete(n);
@@ -3159,7 +3160,7 @@ addEventListener("mousemove", (e) => {
 });
 addEventListener("click", (e) => { if (e.button === 0) clickAt(e.target, false); });
 addEventListener("contextmenu", (e) => { e.preventDefault(); clickAt(e.target, true); });
-addEventListener("mouseup", (e) => { if (e.button === 3) { e.preventDefault(); act("Back"); mouseOn(); } });
+addEventListener("mouseup", (e) => { if (e.button === 3) { e.preventDefault(); window.ppInputFrom = "the mouse's back button"; act("Back"); mouseOn(); } });
 let wheelAt = 0, wheelSum = 0;
 addEventListener("wheel", (e) => {
   const across = Math.abs(e.deltaX) > Math.abs(e.deltaY), d = across ? e.deltaX : e.deltaY;

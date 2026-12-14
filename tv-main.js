@@ -595,6 +595,12 @@ function init(deps) {
     }
     return null;
   });
+  // (did Plex's own player close when PlexDeck's took the video? and after PlexDeck's closed?)
+  ipcMain.on("plex:handover-closed", (e, info) => {
+    if (e.sender !== d.plexContents() || !info) return;
+    const when = info.after ? "after PlexDeck's player closed, Plex's own player was still open:" : "pc mode: Plex's own player";
+    d.log(`${when} ${info.closed ? `closed (${Number(info.tries) || 0} ${Number(info.tries) === 1 ? "try" : "tries"})` : "did NOT close — its Close button wasn't found or didn't take"}`);
+  });
   // (PC mode looked for 6 s and couldn't tell what Plex's player plays: it stays there)
   ipcMain.on("plex:handover-none", (e, info) => {
     if (e.sender !== d.plexContents()) return;
