@@ -1446,6 +1446,7 @@ app.whenReady().then(() => {
   createTray();
   startUpdateChecks();
   tv.init({
+    log: (msg) => mpv.log(msg),   // (the player log, player-log.txt in the settings folder)
     win: () => win,
     plexContents: () => wc(),
     titlebar: () => win.webContents,

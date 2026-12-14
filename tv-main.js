@@ -567,22 +567,38 @@ function init(deps) {
     const s = await getSession();
     // (mpv plays from the server TV mode uses: a video from another one — a friend's, a second
     // one of yours — has its numbers from that server)
-    if (machineId && s.machineId && String(machineId) !== s.machineId) return { stay: true };
+    if (machineId && s.machineId && String(machineId) !== s.machineId) {
+      d.log(`pc mode: Plex's player keeps the video (it's from another server than ${s.serverName || "the one PlexDeck uses"})`);
+      return { stay: true };
+    }
     let asked = true;
     const r = await fetchJson(`${s.uri}/status/sessions`, s.token, 8000).catch(() => { asked = false; return null; });
     const list = (r && r.MediaContainer && r.MediaContainer.Metadata) || [];
     const mine = list.find((m) => m.Player && m.Player.machineIdentifier === clientId && m.type !== "track");
     // (with the version Plex Web plays: its Play Version)
     const media = mine && mine.Media && mine.Media[0] && mine.Media[0].id;
-    if (mine && mine.ratingKey) return { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0, media: media != null ? String(media) : null };
+    if (mine && mine.ratingKey) {
+      d.log(`pc mode: item ${mine.ratingKey} found in the server's list of what's playing`);
+      return { key: String(mine.ratingKey), offset: Number(mine.viewOffset) || 0, media: media != null ? String(media) : null };
+    }
     // The server's list is only for its owner: on a server that's shared with you it gives nothing.
     // Then (or when the list is slow to show it) what Plex's player itself reports to the server
     // it plays from (preload.js) — if that server is this one.
     if (seen && /^\d+$/.test(String(seen.key)) && (!asked || Number(tries) >= 5)) {
-      if (!(await sameServer(seen.origin, s))) return serverAt.has(seen.origin) ? { stay: true } : null;
+      if (!(await sameServer(seen.origin, s))) {
+        if (!serverAt.has(seen.origin)) return null;
+        d.log(`pc mode: Plex's player keeps the video (it's from another server than ${s.serverName || "the one PlexDeck uses"})`);
+        return { stay: true };
+      }
+      d.log(`pc mode: item ${seen.key} found from the player's own report (the server's list ${asked ? "didn't have it" : "isn't open to this account"})`);
       return { key: String(seen.key), offset: Math.max(0, Number(seen.at) || 0) * 1000, media: null };
     }
     return null;
+  });
+  // (PC mode looked for 6 s and couldn't tell what Plex's player plays: it stays there)
+  ipcMain.on("plex:handover-none", (e, info) => {
+    if (e.sender !== d.plexContents()) return;
+    d.log(`pc mode: Plex's player keeps the video (couldn't tell what it plays: ${info && info.report ? "its report came, but not for this server" : "no report from the player, nothing in the server's list"})`);
   });
   ipcMain.on("tv:play", (e, item) => { if (fromTv(e)) play(item || {}); });
   ipcMain.on("tv:open-pc", (e, hash) => { if (fromTv(e)) openInPc(typeof hash === "string" ? hash : ""); });

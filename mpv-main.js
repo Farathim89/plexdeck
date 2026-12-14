@@ -593,7 +593,14 @@ function init(deps) {
     if (room && det.method === "DELETE") { if (togetherAt) plog("watch together: room closed"); togetherAt = 0; }
     else if (room || det.method === "POST") { if (!inRoom()) plog("watch together: in a room — videos stay in Plex's player"); togetherAt = Date.now(); }
   });
-  ipcMain.handle("native:pc-enabled", (e) => e.sender === d.plexContents() && d.config().pcPlayerEngine !== "plex" && available() && !inRoom());
+  // (the player log says why a PC-mode video stays in Plex's player: once in ten minutes, it's asked often)
+  let saidWhy = "", saidAt = 0;
+  ipcMain.handle("native:pc-enabled", (e) => {
+    if (e.sender !== d.plexContents()) return false;
+    const why = d.config().pcPlayerEngine === "plex" ? "PC mode player is set to Plex's own player" : !available() ? "mpv.exe not found" : inRoom() ? "in a Watch Together room" : "";
+    if (why && (why !== saidWhy || Date.now() - saidAt > 600000)) { saidWhy = why; saidAt = Date.now(); plog(`pc mode: Plex's player keeps the video (${why})`); }
+    return !why;
+  });
   // Commands from our controls, passed to mpv as they are (only these ones).
   const ALLOWED = new Set(["loadfile", "set_property", "get_property", "seek", "sub-add", "cycle", "stop", "playlist-clear"]);
   ipcMain.handle("native:cmd", async (e, command) => {
@@ -668,4 +675,4 @@ const controls = () => (osd && !osd.isDestroyed() && !mini ? osd : null);
 // from mpv, but not while a video plays (then what was found last).
 const speakers = () => (proc ? Promise.resolve(audioInfo) : probeAudio());
 module.exports = { init, available, stop, isOpen: () => !!host, state, command, controls, osdView: () => (alive(osd) ? osd : null),
-  speakers, speakersNow: () => audioInfo };
+  speakers, speakersNow: () => audioInfo, log: plog };

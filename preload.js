@@ -341,16 +341,20 @@ function plexExtras() {
     try {
       const clientId = localStorage.getItem("clientID");
       const m = /\/server\/([0-9a-f]+)/.exec(location.hash) || [];
-      let found = null;
+      let found = null, stayed = false;
       for (let i = 0; i < 12 && !found; i++) {
         await new Promise((r) => setTimeout(r, 500));
         const seen = lastReport && lastReport.seen >= playerSince ? lastReport : null;
         found = await ipcRenderer.invoke("plex:my-session", { clientId, machineId: m[1] || null, seen, tries: i }).catch(() => null);
-        if (found && found.stay) found = null, i = 99;   // another server's video: Plex's player keeps it
+        if (found && found.stay) found = null, stayed = true, i = 99;   // another server's video: Plex's player keeps it
         // (still not known after 2 s: its sound back on while we go on looking)
         if (!found && i === 3 && !wasMuted) for (const x of new Set([v, document.querySelector("video")])) if (x) x.muted = false;
       }
-      if (!found) { gaveUp = true; return; }
+      if (!found) {
+        if (!gaveUp && !stayed) ipcRenderer.send("plex:handover-none", { report: !!(lastReport && lastReport.seen >= playerSince) });
+        gaveUp = true;
+        return;
+      }
       const at = (v && v.currentTime > 1 ? v.currentTime : found.offset / 1000) || 0;
       if (v) v.pause();
       handedOver = true;   // once per playback
