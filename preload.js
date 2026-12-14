@@ -334,6 +334,18 @@ function plexExtras() {
       return users[0] && users[0].authToken;
     } catch { return null; }
   }
+  // A press made inside the page: the pointer and mouse events of a click, in their order
+  // (Plex's buttons act on those; a bare el.click() does nothing on them).
+  function pageClick(el) {
+    const r = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, composed: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+      button: 0, buttons: 1, pointerId: 1, pointerType: "mouse", isPrimary: true };
+    ignoreMouseUntil = Date.now() + 700;   // (not "you used the mouse")
+    for (const [type, Ev] of [["pointerover", PointerEvent], ["mouseover", MouseEvent], ["pointermove", PointerEvent], ["mousemove", MouseEvent],
+      ["pointerdown", PointerEvent], ["mousedown", MouseEvent], ["pointerup", PointerEvent], ["mouseup", MouseEvent], ["click", MouseEvent]]) {
+      try { el.dispatchEvent(new Ev(type, o)); } catch {}
+    }
+  }
   // Close Plex's player: show its controls, press Close; again until it's gone. Gives the tries.
   let closingPlex = false;
   async function closePlexPlayer() {
@@ -344,8 +356,12 @@ function plexExtras() {
       for (; i < 10 && inPlayerNow(); i++) {
         wakeControls();
         await new Promise((r) => setTimeout(r, 400));
-        const close = [...document.querySelectorAll('button[aria-label="Close Player"]')].find(visible);
-        if (close) realClick(close);
+        const all = [...document.querySelectorAll('button[aria-label="Close Player"]')];
+        const close = all.find(visible) || (i >= 2 ? all[0] : null);
+        // A real click first. It is sent to Plex's page as mouse input, which doesn't always
+        // arrive while PlexDeck's player (a window of its own) has the keyboard: every other
+        // try presses the button from inside the page instead.
+        if (close) { if (i % 2 === 0) realClick(close); else pageClick(close); }
         await new Promise((r) => setTimeout(r, 600));
       }
     } finally { closingPlex = false; }
