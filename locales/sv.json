@@ -822,5 +822,16 @@
   "Perfect match": "Perfekt matchning",
   "Search for subtitles": "Sök undertexter",
   "Search for subtitles…": "Sök undertexter…",
-  "Searching…": "Söker…"
+  "Searching…": "Söker…",
+  "Check your internet connection and try again.": "Kontrollera din internetanslutning och försök igen.",
+  "Couldn't reach plex.tv": "Kunde inte nå plex.tv",
+  "Opens Plex's sign-in page in your own browser. PlexDeck signs in by itself once you've signed in there.": "Öppnar Plex inloggningssida i din egen webbläsare. PlexDeck loggar in av sig själv när du har loggat in där.",
+  "Sign in with your browser": "Logga in med din webbläsare",
+  "Waiting for your browser…": "Väntar på din webbläsare…",
+  "You can close this tab and go back to PlexDeck.": "Du kan stänga den här fliken och gå tillbaka till PlexDeck.",
+  "You're signed in": "Du är inloggad",
+  "Your browser has opened. Sign in to Plex there, and TV mode goes on by itself.": "Din webbläsare har öppnats. Logga in på Plex där, så fortsätter TV-läget av sig självt.",
+  "Open in": "Öppna i",
+  "Default ({browser})": "Standard ({browser})",
+  "Default browser": "Standardwebbläsare"
 }

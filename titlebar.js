@@ -51,3 +51,11 @@ desktop.onUpdate((u) => {
   if (u) { updateBtn.textContent = u.label; updateBtn.title = u.tip || ""; }
 });
 updateBtn.addEventListener("click", () => desktop.openUpdate());
+
+// "Sign in with your browser" pill: shown while Plex isn't signed in.
+const signBtn = document.getElementById("signin");
+desktop.onSignIn((u) => {
+  signBtn.classList.toggle("hidden", !u);
+  if (u) { signBtn.textContent = u.label; signBtn.title = u.tip || ""; }
+});
+signBtn.addEventListener("click", () => desktop.browserSignIn());

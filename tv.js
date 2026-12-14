@@ -3279,13 +3279,48 @@ function applyPrefs(s) {
 // mode (and PC mode) are signed in - no mouse or keyboard. A new code comes by itself when one expires.
 const Link = (() => {
   let on = false, pin = null, timer = null, gen = 0;
+  let sel = 0, inBrowser = false;   // the focused button (your browser / PC mode); your browser was opened
+  // Under the buttons: which browser it opens — Windows' default, or one on this PC (Down from the buttons)
+  let browsers = null, onBrowsers = false, bsel = 0;
   function draw() {
     $("linkTitle").textContent = tr("Sign in to Plex");
     $("linkStep1").textContent = tr("On your phone or computer, go to");
     $("linkStep2").textContent = tr("Sign in there and enter this code:");
     $("linkCode").innerHTML = pin ? [...pin.code].map((ch) => `<span>${esc(ch)}</span>`).join("") : `<div class="spinner"></div>`;
-    $("linkNote").textContent = tr("TV mode goes on by itself once the code is entered.");
+    $("linkNote").textContent = inBrowser ? tr("Your browser has opened. Sign in to Plex there, and TV mode goes on by itself.")
+      : tr("TV mode goes on by itself once the code is entered.");
+    $("linkWeb").textContent = tr("Sign in with your browser");
     $("linkPc").textContent = tr("Sign in with mouse and keyboard (PC mode)");
+    $("linkWeb").classList.toggle("focus", !onBrowsers && sel === 0);
+    $("linkPc").classList.toggle("focus", !onBrowsers && sel === 1);
+    const names = browsers && browsers.list.length ? ["", ...browsers.list] : [];
+    $("linkBrowsers").hidden = !names.length;
+    $("linkBrowsers").innerHTML = !names.length ? "" : `<span>${esc(tr("Open in"))}</span>` + names.map((n, i) =>
+      `<button type="button" class="${n === browsers.chosen ? "on" : ""} ${onBrowsers && i === bsel ? "focus" : ""}">${esc(n || (browsers.def ? tr("Default ({browser})", { browser: browsers.def }) : tr("Default browser")))}</button>`).join("");
+  }
+  async function loadBrowsers() {
+    const b = await desktop.tvSignInBrowsers().catch(() => null);
+    if (!on) return;
+    browsers = b; draw();
+  }
+  function pickBrowser(i) {
+    const names = ["", ...browsers.list];
+    if (!(i in names)) return;
+    browsers.chosen = names[i]; bsel = i;
+    desktop.tvSetSignInBrowser(names[i]);
+    draw();
+  }
+  // Like Plex's desktop apps: Plex's sign-in page in your own browser (you may be signed in there
+  // already); the app side (tv-main.js) waits for it and tells us ("tv:signed-in")
+  async function web() {
+    const ok = await desktop.tvBrowserSignIn().catch(() => false);
+    if (!on) return;
+    if (!ok) return toast(tr("Couldn't reach plex.tv"));
+    inBrowser = true; draw();
+  }
+  function signedIn() {
+    if (!on) return;
+    close(); toast(tr("Signed in")); start(true);
   }
   async function fresh() {
     const my = ++gen;
@@ -3308,8 +3343,9 @@ const Link = (() => {
   }
   function open() {
     if (on) return;
-    on = true;
+    on = true; sel = 0; inBrowser = false; onBrowsers = false;
     $("link").hidden = false;
+    loadBrowsers();
     document.body.classList.add("link-mode");
     fresh();
   }
@@ -3319,13 +3355,31 @@ const Link = (() => {
     $("link").hidden = true;
     document.body.classList.remove("link-mode");
   }
-  // OK: Plex's own sign-in in PC mode instead (the code keeps working meanwhile)
+  // The buttons: sign in in your browser, or with Plex's own sign-in in PC mode (the code keeps
+  // working meanwhile)
   function act(name) {
     if (!on) return false;
-    if (name === "OK") desktop.tvOpenPc("");
+    const n = browsers && browsers.list.length ? browsers.list.length + 1 : 0;
+    if (onBrowsers) {
+      if (name === "Left") bsel = Math.max(0, bsel - 1);
+      else if (name === "Right") bsel = Math.min(n - 1, bsel + 1);
+      else if (name === "Up" || name === "Back") onBrowsers = false;
+      else if (name === "OK") return pickBrowser(bsel), true;
+      draw();
+      return true;
+    }
+    if (name === "Left" || name === "Right") { sel = name === "Left" ? 0 : 1; draw(); }
+    else if (name === "Down" && n) { onBrowsers = true; bsel = Math.max(0, ["", ...browsers.list].indexOf(browsers.chosen)); draw(); }
+    else if (name === "OK") { if (sel === 0) web(); else desktop.tvOpenPc(""); }
     return true;
   }
+  $("linkBrowsers").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b) pickBrowser([...$("linkBrowsers").querySelectorAll("button")].indexOf(b));
+  });
+  $("linkWeb").addEventListener("click", () => { sel = 0; draw(); web(); });
   $("linkPc").addEventListener("click", () => desktop.tvOpenPc(""));
+  desktop.onTv("tv:signed-in", signedIn);
   return { open, close, act, isOpen: () => on };
 })();
 

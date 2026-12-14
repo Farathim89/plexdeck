@@ -96,12 +96,17 @@ if (location.protocol === "file:") {
     setMode: (m) => ipcRenderer.send("titlebar:set-mode", m),
     onMode: (cb) => ipcRenderer.on("titlebar:mode", (_e, m) => cb(m)),
     onUpdate: (cb) => ipcRenderer.on("titlebar:update", (_e, u) => cb(u)),
+    onSignIn: (cb) => ipcRenderer.on("titlebar:signin", (_e, u) => cb(u)),
+    browserSignIn: () => ipcRenderer.send("titlebar:signin"),
     openUpdate: () => ipcRenderer.send("titlebar:open-update"),
     // TV mode (tv.html)
     tvSession: (force) => ipcRenderer.invoke("tv:session", { force: !!force }),
     tvUpdate: (action) => ipcRenderer.invoke("tv:update", String(action || "state")),
     tvLinkCode: () => ipcRenderer.invoke("tv:link-code"),
     tvLinkCheck: (id) => ipcRenderer.invoke("tv:link-check", String(id)),
+    tvBrowserSignIn: () => ipcRenderer.invoke("tv:browser-signin"),
+    tvSignInBrowsers: () => ipcRenderer.invoke("tv:signin-browsers"),
+    tvSetSignInBrowser: (name) => ipcRenderer.invoke("tv:signin-browser", String(name || "")),
     tvApi: (path, params) => ipcRenderer.invoke("tv:api", { path, params }),
     tvApiPut: (path, params) => ipcRenderer.invoke("tv:api", { path, params, method: "PUT" }),
     tvApiSend: (method, path, params) => ipcRenderer.invoke("tv:api", { path, params, method }),
@@ -136,7 +141,7 @@ if (location.protocol === "file:") {
     openTracks: (key) => ipcRenderer.send("tracks:open", key || ""),
     tvQuit: () => ipcRenderer.send("tv:quit"),
     onTv: (name, cb) => {
-      if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
+      if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update", "tv:signed-in"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
   });
 } else if (/^https?:$/.test(location.protocol) && window.top === window) {

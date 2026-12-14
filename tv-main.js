@@ -13,9 +13,12 @@
 // and the playback hand-over.
 // ===========================================================================
 
-const { WebContentsView, ipcMain, net, safeStorage, app, session: electronSession } = require("electron");
+const { WebContentsView, ipcMain, net, safeStorage, app, shell, dialog, session: electronSession } = require("electron");
 const fs = require("fs");
+const http = require("http");
+const childProcess = require("child_process");
 const i18n = require("./i18n");
+const tr = i18n.t;
 const path = require("path");
 const crypto = require("crypto");
 
@@ -26,6 +29,94 @@ let playingFromTv = false; // Plex Web's player was started from TV mode
 let session = null;        // { uri, token, machineId, serverName, accountToken, user }
 let profileToken = null;
 let linkToken = null;      // signed in with a code (plex.tv/link) in TV mode, this run
+// Sign in with your browser (see init): is Plex Web signed out, and is a sign-in under way
+let signedOut = false, webWaiting = false, signCheck = null;
+let browserSignIn = async () => false;
+const signInPill = () => (!signedOut ? null : {
+  label: webWaiting ? tr("Waiting for your browser…") : tr("Sign in with your browser"),
+  tip: tr("Opens Plex's sign-in page in your own browser. PlexDeck signs in by itself once you've signed in there."),
+});
+const sendSignIn = () => { try { d.titlebar().send("titlebar:signin", signInPill()); } catch {} };
+// The browsers on this PC, to pick the one the sign-in opens in (else Windows' default): the list
+// Windows itself offers as "default browser" (the registry's Clients\StartMenuInternet).
+let browserScan = null, browsersNow = { list: [], def: null };
+const regQuery = (args) => new Promise((resolve) => {
+  if (process.platform !== "win32") return resolve("");
+  try {
+    childProcess.execFile("reg", ["query", ...args], { windowsHide: true, timeout: 8000, maxBuffer: 8 << 20 }, (err, out) => resolve(err ? "" : String(out)));
+  } catch { resolve(""); }
+});
+function findBrowsers() {
+  if (browserScan) return browserScan;
+  browserScan = (async () => {
+    const byExe = new Map();   // one entry a program, whichever key lists it
+    for (const root of ["HKCU\\SOFTWARE\\Clients\\StartMenuInternet", "HKLM\\SOFTWARE\\Clients\\StartMenuInternet", "HKLM\\SOFTWARE\\WOW6432Node\\Clients\\StartMenuInternet"]) {
+      const apps = new Map();
+      let key = "";
+      for (const line of (await regQuery([root, "/s"])).split(/\r?\n/)) {
+        if (/^HKEY_/.test(line)) { key = line.trim(); continue; }
+        const m = /^\s{4}(.+?)\s{4}REG_(?:EXPAND_)?SZ(?:\s{4}(.*))?$/.exec(line);
+        const at = key.toLowerCase().indexOf("\\startmenuinternet\\");
+        if (!m || at < 0) continue;
+        const parts = key.slice(at + 19).split("\\"), sub = parts.slice(1).join("\\").toLowerCase(), value = (m[2] || "").trim();
+        if (!apps.has(parts[0])) apps.set(parts[0], { id: parts[0] });
+        const a = apps.get(parts[0]);
+        // (a key's own value is named "(Default)" in Windows' language: the first one it is)
+        if (sub === "" && !a.title) a.title = value;
+        else if (sub === "capabilities" && m[1] === "ApplicationName") a.appName = value;
+        else if (sub === "capabilities\\urlassociations" && m[1].toLowerCase() === "https") a.prog = value;
+        else if (sub === "shell\\open\\command" && !a.exe) a.exe = value.replace(/^"([^"]+)".*$/, "$1").trim();
+      }
+      for (const a of apps.values()) {
+        const name = [a.appName, a.title, a.id].find((n) => n && !n.startsWith("@"));
+        if (!name || !a.exe || /iexplore\.exe$/i.test(a.exe) || byExe.has(a.exe.toLowerCase())) continue;
+        try { if (!fs.statSync(a.exe).isFile()) continue; } catch { continue; }
+        byExe.set(a.exe.toLowerCase(), { name, exe: a.exe, prog: a.prog || "" });
+      }
+    }
+    const list = [...byExe.values()].filter((b, i, all) => all.findIndex((x) => x.name === b.name) === i).sort((a, b) => a.name.localeCompare(b.name));
+    // Windows' default one, by name ("Default (Google Chrome)")
+    const choice = /^\s{4}ProgId\s{4}REG_SZ\s{4}(.+)$/mi.exec(await regQuery(["HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice", "/v", "ProgId"]));
+    const def = choice ? list.find((b) => b.prog && b.prog.toLowerCase() === choice[1].trim().toLowerCase()) : null;
+    browsersNow = { list, def: def ? def.name : null };
+    return browsersNow;
+  })().catch(() => browsersNow);
+  return browserScan;
+}
+// The one picked for signing in ("" = Windows' default), if it's still there
+const pickedBrowser = () => { const n = String((d && d.config().signInBrowser) || ""); return browsersNow.list.some((b) => b.name === n) ? n : ""; };
+const signInBrowsers = () => ({ list: browsersNow.list.map((b) => b.name), def: browsersNow.def, chosen: pickedBrowser() });
+function setSignInBrowser(name) {
+  name = String(name || "");
+  if (name && !browsersNow.list.some((b) => b.name === name)) return false;
+  d.setConfig({ signInBrowser: name });
+  return true;
+}
+async function openInBrowser(url) {
+  await findBrowsers();
+  const b = browsersNow.list.find((x) => x.name === pickedBrowser());
+  if (b) {
+    const ok = await new Promise((resolve) => {
+      try {
+        const p = childProcess.spawn(b.exe, [url], { detached: true, stdio: "ignore" });
+        p.once("error", () => resolve(false));
+        p.once("spawn", () => { p.unref(); resolve(true); });
+      } catch { resolve(false); }
+    });
+    if (ok) return;
+  }
+  shell.openExternal(url);
+}
+// Plex Web loaded or moved on: is it signed in? (the title bar offers the browser sign-in when not)
+function checkSignedIn() {
+  if (!d) return;
+  clearTimeout(signCheck);
+  signCheck = setTimeout(async () => {
+    const out = !(await readAccountToken().catch(() => null));
+    if (out !== signedOut) { signedOut = out; if (!out) webWaiting = false; }
+    sendSignIn();
+  }, 1200);
+}
 let watchlistCache = null; // { at, data }
 const profileFile = () => path.join(app.getPath("userData"), "tv-profile.json");
 function saveProfile(token, user) {
@@ -77,24 +168,32 @@ async function fetchJson(url, token, timeoutMs = 8000, method = "GET") {
 // ---- finding your server -----------------------------------------------------
 // The account token comes from Plex Web (it's already signed in there). Then
 // plex.tv lists your servers; we pick yours and the fastest address that answers.
+let knownToken = null;   // the sign-in Plex Web had last time we looked
 async function readAccountToken() {
   await d.plexReady();
   const wc = d.plexContents();
   if (!wc || wc.isDestroyed()) return null;
   // Not signed in, Plex Web still keeps a guest token (an anonymous account, for its free films and TV):
   // that's no account of yours - it has no servers - so it counts as not signed in.
+  // (A new PlexDeck: Plex Web saves that guest token a moment before it notes whose it is. A token
+  // it hasn't noted yet gets a few seconds for that, once - else a first start would say "No Plex
+  // server found on your account" where it should ask you to sign in.)
   try {
-    const got = await wc.executeJavaScript(`(() => {
-      const token = localStorage.getItem('myPlexAccessToken');
-      let anonymous = false;
-      try {
-        const users = JSON.parse(localStorage.getItem('users') || '{}').users || [];
-        const me = users.find((u) => u.authToken === token);
-        anonymous = !!(me && me.anonymous);
-      } catch {}
-      return { token, anonymous };
+    const got = await wc.executeJavaScript(`(async () => {
+      const seen = ${JSON.stringify(knownToken)};
+      const read = () => {
+        const token = localStorage.getItem('myPlexAccessToken');
+        let me = null;
+        try { me = (JSON.parse(localStorage.getItem('users') || '{}').users || []).find((u) => u.authToken === token) || null; } catch {}
+        return { token, noted: !!me, anonymous: !!(me && me.anonymous) };
+      };
+      let r = read();
+      for (let i = 0; i < 16 && r.token && !r.noted && r.token !== seen; i++) { await new Promise((res) => setTimeout(res, 250)); r = read(); }
+      return r;
     })()`);
-    return got && got.token && !got.anonymous ? got.token : null;
+    const token = got && got.token && !got.anonymous ? got.token : null;
+    if (token) knownToken = token;
+    return token;
   } catch { return null; }
 }
 // Plex Web's sign-in, or the one TV mode just got with a code (this run only: Plex Web keeps it from then on)
@@ -225,6 +324,12 @@ function init(deps) {
   d = deps;
   profileToken = loadProfile();
   const fromTv = (e) => tvView && e.sender === tvView.webContents;
+  // A code was approved (plex.tv/link, or in your browser): TV mode and PC mode are signed in
+  const linked = async (token) => {
+    linkToken = token;
+    session = null; sessionPromise = null;
+    await signInPlexWeb(token);
+  };
   // TV mode and our own tool pages (audio & subtitle tool) may use the server API.
   const fromApiPage = (e) => {
     if (fromTv(e)) return true;
@@ -350,11 +455,72 @@ function init(deps) {
     try { r = await linkFetch(`https://plex.tv/api/v2/pins/${id}`); } catch { return { state: "waiting" }; }   // offline a moment
     if (r.gone || (!r.authToken && Number(r.expiresIn) <= 0)) return { state: "expired" };
     if (!r.authToken) return { state: "waiting" };
-    linkToken = r.authToken;
-    session = null; sessionPromise = null;
-    await signInPlexWeb(r.authToken);   // PC mode is signed in too
+    await linked(r.authToken);
     return { state: "linked" };
   });
+  // Sign in with your browser, like Plex's desktop apps: plex.tv gives a long code, your own browser
+  // opens Plex's sign-in page with it (you may be signed in there already: saved passwords, Google…),
+  // and once you've signed in there the code carries the sign-in. No password passes through PlexDeck.
+  let webTry = 0, webServer = null;
+  const endServer = (srv) => { if (!srv) return; try { srv.close(); srv.closeAllConnections(); } catch {} if (webServer === srv) webServer = null; };
+  const setWaiting = (on) => { webWaiting = on; sendSignIn(); };
+  // Where your browser lands afterwards: a page of our own (this PC only, while a sign-in is under way)
+  const donePage = () => new Promise((resolve) => {
+    const esc = (s) => String(s).replace(/[<>&]/g, (ch) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" })[ch]);
+    const html = `<!doctype html><meta charset="utf-8"><title>PlexDeck</title>
+      <body style="margin:0;height:100vh;display:grid;place-items:center;background:#141414;color:#ddd;font:17px Segoe UI,sans-serif;text-align:center">
+      <div><h1 style="color:#e5a00d;font-size:34px">${esc(tr("You're signed in"))}</h1>
+      <p>${esc(tr("You can close this tab and go back to PlexDeck."))}</p></div></body>`;
+    const srv = http.createServer((req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+      res.end(html);
+    });
+    srv.on("error", () => resolve(null));
+    srv.listen(0, "127.0.0.1", () => resolve(srv));
+  });
+  browserSignIn = async () => {
+    const my = ++webTry;
+    endServer(webServer);
+    let r = null;
+    try { r = await linkFetch("https://plex.tv/api/v2/pins?strong=true", "POST"); } catch {}
+    if (my !== webTry) return true;   // (asked again meanwhile)
+    if (!r || !r.id || !r.code) { setWaiting(false); return false; }
+    const srv = webServer = await donePage();
+    const q = new URLSearchParams({ clientID: clientId(), code: String(r.code),
+      "context[device][product]": PRODUCT, "context[device][platform]": "Windows", "context[device][device]": PRODUCT });
+    if (srv) q.set("forwardUrl", `http://127.0.0.1:${srv.address().port}/`);
+    await openInBrowser(`https://app.plex.tv/auth#?${q}`);
+    setWaiting(true);
+    const until = Date.now() + Math.min(Number(r.expiresIn) || 900, 900) * 1000;
+    (async () => {
+      while (my === webTry && Date.now() < until) {
+        await new Promise((res) => setTimeout(res, 2000));
+        if (my !== webTry) return;
+        let p;
+        try { p = await linkFetch(`https://plex.tv/api/v2/pins/${r.id}`); } catch { continue; }   // offline a moment
+        if (my !== webTry) return;
+        if (p.gone) break;
+        if (p.authToken) {
+          webTry++;
+          setTimeout(() => endServer(srv), 120000);   // (your browser still has to land on its page)
+          await linked(p.authToken);
+          setWaiting(false);
+          checkSignedIn();
+          if (tvView) tvView.webContents.send("tv:signed-in");
+          const w = d.win();   // back to PlexDeck
+          if (w && !w.isDestroyed()) { if (w.isMinimized()) w.restore(); w.show(); w.focus(); }
+          return;
+        }
+      }
+      if (my === webTry) { endServer(srv); setWaiting(false); }
+    })();
+    return true;
+  };
+  ipcMain.handle("tv:browser-signin", (e) => (fromTv(e) ? browserSignIn() : false));
+  ipcMain.handle("tv:signin-browsers", async (e) => { if (!fromTv(e)) return null; await findBrowsers(); return signInBrowsers(); });
+  ipcMain.handle("tv:signin-browser", (e, name) => (fromTv(e) ? setSignInBrowser(name) : false));
+  findBrowsers();   // (ready for the App menu)
+  ipcMain.on("titlebar:signin", (e) => { if (e.sender === d.titlebar()) pcBrowserSignIn(); });
   // Plex Home users, and switching to one (with its PIN if it has one).
   ipcMain.handle("tv:home-users", async (e) => {
     if (!fromTv(e)) return null;
@@ -411,8 +577,17 @@ function init(deps) {
   ipcMain.on("titlebar:set-mode", (e, next) => { if (e.sender === d.titlebar()) setMode(next); });
 }
 
+// PC mode's "Sign in with your browser" (the title bar's button, the App menu)
+async function pcBrowserSignIn() {
+  if (await browserSignIn()) return;
+  const w = d.win();
+  if (w && !w.isDestroyed()) dialog.showMessageBox(w, { type: "warning", message: tr("Couldn't reach plex.tv"), detail: tr("Check your internet connection and try again.") });
+}
+
 module.exports = {
-  init, setMode, startMode,
+  init, setMode, startMode, checkSignedIn, signInBrowsers, setSignInBrowser,
+  browserSignIn: pcBrowserSignIn,
+  signedOut: () => signedOut,
   view: () => tvView,
   mode: () => mode,
   isPlayingFromTv: () => playingFromTv,

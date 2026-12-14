@@ -102,7 +102,10 @@ Grab the latest from [Releases](https://github.com/Farathim89/plexdeck/releases)
   nothing goes to Temp or AppData — you can carry it on a USB stick
 
 Sign in to Plex on first start: in TV mode with a code at **plex.tv/link** (no mouse
-needed), or in PC mode. PlexDeck checks GitHub for new versions and shows an
+needed), or in PC mode. Or pick **Sign in with your browser** (TV mode's sign-in screen, the
+title bar in PC mode): Plex's sign-in page opens in your own browser, where your saved
+passwords and Google sign-in are, and PlexDeck signs in by itself (**Open in** picks the
+browser: Windows' default, or Chrome, Edge, Firefox…). PlexDeck checks GitHub for new versions and shows an
 **Update** button in the title bar when one is out (Help → *Check for updates…* checks now).
 Both versions update themselves with one click (from 5.3.4 on; they ask first). The
 portable one downloads the new zip, checks it against the SHA-256 on the release, and puts

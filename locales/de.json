@@ -822,5 +822,16 @@
   "Perfect match": "Perfekter Treffer",
   "Search for subtitles": "Untertitel suchen",
   "Search for subtitles…": "Untertitel suchen…",
-  "Searching…": "Suche läuft…"
+  "Searching…": "Suche läuft…",
+  "Check your internet connection and try again.": "Prüfe deine Internetverbindung und versuche es erneut.",
+  "Couldn't reach plex.tv": "plex.tv ist nicht erreichbar",
+  "Opens Plex's sign-in page in your own browser. PlexDeck signs in by itself once you've signed in there.": "Öffnet die Plex-Anmeldeseite in deinem eigenen Browser. PlexDeck meldet sich von selbst an, sobald du dich dort angemeldet hast.",
+  "Sign in with your browser": "Mit deinem Browser anmelden",
+  "Waiting for your browser…": "Warte auf deinen Browser…",
+  "You can close this tab and go back to PlexDeck.": "Du kannst diesen Tab schließen und zu PlexDeck zurückkehren.",
+  "You're signed in": "Du bist angemeldet",
+  "Your browser has opened. Sign in to Plex there, and TV mode goes on by itself.": "Dein Browser wurde geöffnet. Melde dich dort bei Plex an, dann geht der TV-Modus von selbst weiter.",
+  "Open in": "Öffnen in",
+  "Default ({browser})": "Standard ({browser})",
+  "Default browser": "Standardbrowser"
 }

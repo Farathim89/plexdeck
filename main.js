@@ -628,6 +628,9 @@ function createWindow() {
   });
 
   if (!app.isPackaged) contents.on("did-navigate", (_e, url) => console.log("[nav]", url));
+  // (signed in or out of Plex: the title bar's "Sign in with your browser" follows)
+  contents.on("did-finish-load", () => tv.checkSignedIn());
+  contents.on("did-navigate-in-page", () => tv.checkSignedIn());
   showSplash();
   contents.loadURL(plexUrl());
 }
@@ -1073,11 +1076,22 @@ async function showAbout() {
 const shortcut = (accelerator) => ({ accelerator, registerAccelerator: false });
 
 // The order of the top-level menus must match the buttons in titlebar.html.
+// Which browser "Sign in with your browser" opens: Windows' default, or one of those on this PC
+function signInBrowserMenu() {
+  const b = tv.signInBrowsers();
+  if (!b.list.length) return [];
+  return [{ label: tr("Open in"), submenu: [
+    { label: b.def ? tr("Default ({browser})", { browser: b.def }) : tr("Default browser"), type: "checkbox", checked: !b.chosen, click: () => tv.setSignInBrowser("") },
+    ...b.list.map((name) => ({ label: name, type: "checkbox", checked: b.chosen === name, click: () => tv.setSignInBrowser(name) })),
+  ] }];
+}
 function buildMenu() {
   return Menu.buildFromTemplate([
     {
       label: tr("App"),
       submenu: [
+        // not signed in to Plex: sign in in your own browser (tv-main.js)
+        ...(tv.signedOut() ? [{ label: tr("Sign in with your browser"), click: () => tv.browserSignIn() }, ...signInBrowserMenu(), { type: "separator" }] : []),
         { label: tr("Home"), ...shortcut("Alt+Home"), click: goHome },
         { label: tr("PlexDeck settings…"), ...shortcut("Ctrl+,"), click: openSettings },
         { label: tr("Plex settings…"), click: openPlexSettings },
@@ -1283,6 +1297,7 @@ app.whenReady().then(() => {
     tv.startMode();
     if (!startHidden && process.argv.includes("--tv")) tv.setMode("tv", { remember: false });
     sendUpdateToTitleBar();
+    tv.checkSignedIn();
   });
   mpv.init({
     config: () => config,
