@@ -945,5 +945,12 @@
   "Titles in {name} whose files are gone are removed from the library.": "Los títulos de {name} cuyos archivos ya no existen se eliminan de la biblioteca.",
   "Top / bottom of the page": "Inicio / final de la página",
   "Trash emptied": "Papelera vaciada",
-  "View Profile": "Ver perfil"
+  "View Profile": "Ver perfil",
+  "{n} filters": "{n} filtros",
+  "Add to…": "Añadir a…",
+  "Detail View": "Vista de detalles",
+  "Folders": "Carpetas",
+  "Grid View": "Vista de cuadrícula",
+  "Show List Styles": "Mostrar estilos de lista",
+  "Table View": "Vista de tabla"
 }

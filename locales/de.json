@@ -945,5 +945,12 @@
   "Titles in {name} whose files are gone are removed from the library.": "Titel in {name}, deren Dateien fehlen, werden aus der Mediathek entfernt.",
   "Top / bottom of the page": "Seitenanfang / Seitenende",
   "Trash emptied": "Papierkorb geleert",
-  "View Profile": "Profil ansehen"
+  "View Profile": "Profil ansehen",
+  "{n} filters": "{n} Filter",
+  "Add to…": "Hinzufügen zu…",
+  "Detail View": "Detailansicht",
+  "Folders": "Ordner",
+  "Grid View": "Rasteransicht",
+  "Show List Styles": "Listenstile anzeigen",
+  "Table View": "Tabellenansicht"
 }

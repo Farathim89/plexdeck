@@ -945,5 +945,12 @@
   "Titles in {name} whose files are gone are removed from the library.": "Titlar i {name} vars filer är borta tas bort från biblioteket.",
   "Top / bottom of the page": "Sidans början / slut",
   "Trash emptied": "Papperskorgen tömd",
-  "View Profile": "Visa profil"
+  "View Profile": "Visa profil",
+  "{n} filters": "{n} filter",
+  "Add to…": "Lägg till i…",
+  "Detail View": "Detaljvy",
+  "Folders": "Mappar",
+  "Grid View": "Rutnätsvy",
+  "Show List Styles": "Visa liststilar",
+  "Table View": "Tabellvy"
 }
