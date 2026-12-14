@@ -40,6 +40,7 @@ const DEFAULTS = {
   tvKeys: {},                // TV mode's key bindings you changed: { action: [keys] } (tv.js KEY_ACTIONS)
   heroTitle: "logo",        // TV mode titles: "logo" (Plex's logo artwork) or "text"
   askUserAtStart: true,      // TV mode starts on "Who's watching?" when you have Plex Home users (like Plex)
+  pcInterface: "own",        // PC mode shows: "own" = PlexDeck's own pages (pc.html), "web" = the Plex Web page
   pcPlayerEngine: "mpv",     // PC mode: "mpv" hands your server's videos to the native player, "plex" keeps Plex's player
   playerEngine: "mpv",       // TV mode: "mpv" (native, plays everything) or "builtin"
   // Native player: picture & sound

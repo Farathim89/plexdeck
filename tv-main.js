@@ -31,6 +31,12 @@ let profileToken = null;
 let linkToken = null;      // signed in with a code (plex.tv/link) in TV mode, this run
 // Sign in with your browser (see init): is Plex Web signed out, and is a sign-in under way
 let signedOut = false, webWaiting = false, signCheck = null;
+// PC mode's own interface (pc.html, Settings → Experience → PC mode shows): PlexDeck's pages in
+// Plex Web's look instead of the Plex Web page, so a video starts in the built-in player at once.
+let pcView = null;
+let pcOnScreen = false;
+let peek = false;            // the Plex Web page shows for something our pages don't have yet
+let playingFromApp = false;  // a video from our pages plays in Plex's own player (mpv off / missing)
 let browserSignIn = async () => false;
 const signInPill = () => (!signedOut ? null : {
   label: webWaiting ? tr("Waiting for your browser…") : tr("Sign in with your browser"),
@@ -113,7 +119,11 @@ function checkSignedIn() {
   clearTimeout(signCheck);
   signCheck = setTimeout(async () => {
     const out = !(await readAccountToken().catch(() => null));
-    if (out !== signedOut) { signedOut = out; if (!out) webWaiting = false; }
+    if (out !== signedOut) {
+      signedOut = out; if (!out) webWaiting = false;
+      syncPc();   // (signed out: Plex's sign-in page; signed in again: our pages, from the start)
+      if (!out && pcView) pcView.webContents.send("pc:refresh");
+    }
     sendSignIn();
   }, 1200);
 }
@@ -275,6 +285,64 @@ function createTvView() {
   tvView.webContents.loadFile(path.join(__dirname, "tv.html"));
   d.layout();
 }
+const ownPc = () => !!d && d.config().pcInterface === "own";
+const pcWanted = () => mode === "pc" && ownPc() && !peek && !signedOut;
+const pcShown = () => !!pcView && pcWanted();
+function createPcView() {
+  pcView = new WebContentsView({
+    webPreferences: { preload: d.preload, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+  });
+  pcView.setBackgroundColor("#1b1d20");
+  d.win().contentView.addChildView(pcView);
+  pcView.webContents.on("before-input-event", d.onShortcut);
+  pcView.webContents.on("will-navigate", (e) => e.preventDefault());
+  pcView.webContents.loadFile(path.join(__dirname, "pc.html"));
+  d.layout();
+  d.raiseOverlays();
+}
+// Shows our PC pages or Plex Web's, as the setting, the mode and the sign-in say.
+function syncPc({ focus = false } = {}) {
+  if (!d || !d.win() || d.win().isDestroyed()) return;
+  const want = pcWanted();
+  const fresh = !pcView;
+  if (want && !pcView) createPcView();
+  if (!pcView) return;
+  pcView.setVisible(want);
+  // Back in front (from TV mode, from the Plex Web page): what's watched, who's signed in
+  if (want && !pcOnScreen && !fresh) pcView.webContents.send("pc:shown");
+  pcOnScreen = want;
+  try { d.plexContents().send("plex:peek", peek && ownPc() && mode === "pc"); } catch {}
+  if (focus && mode === "pc") (want ? pcView.webContents : d.plexContents()).focus();
+}
+const plexHash = (hash) => d.plexContents().executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => {});
+// Something our pages don't have yet (music, photos, Plex's settings): the Plex Web page, with a
+// "Back to PlexDeck" button on it.
+function openWeb(what = {}) {
+  const id = session && session.machineId;
+  let hash = "";
+  if (what.kind === "library" && id && /^\d+$/.test(String(what.key))) hash = `#!/media/${id}/com.plexapp.plugins.library?source=${what.key}`;
+  else if (what.kind === "item" && id && /^\d+$/.test(String(what.key))) hash = `#!/server/${id}/details?key=${encodeURIComponent(`/library/metadata/${what.key}`)}`;
+  else if (what.kind === "hash" && /^#!\//.test(String(what.hash))) hash = String(what.hash);
+  else hash = "#!/";
+  peek = true;
+  plexHash(hash);
+  syncPc({ focus: true });
+}
+function closeWeb({ home = false } = {}) {
+  if (!peek && !home) return false;
+  peek = false; playingFromApp = false;
+  syncPc({ focus: true });
+  if (pcView && home) pcView.webContents.send("pc:go", "#/home");
+  return pcShown();
+}
+// A video from our pages that the built-in player can't take: Plex's own player, then back.
+function playInWeb(it) {
+  if (!session) return;
+  playingFromApp = true; peek = true;
+  plexHash(`#!/server/${session.machineId}/details?key=${encodeURIComponent(`/library/metadata/${it.key}`)}`);
+  d.plexContents().send("plex:autoplay", { resume: !!it.resume });
+  syncPc({ focus: true });
+}
 function setMode(next, { remember = true } = {}) {
   if (next !== "pc" && next !== "tv") return;
   mode = next;
@@ -289,6 +357,7 @@ function setMode(next, { remember = true } = {}) {
     tvView.setVisible(false);
     d.plexContents().focus();
   }
+  syncPc({ focus: next === "pc" });
   if (remember) d.setConfig({ lastMode: next });
   d.titlebar().send("titlebar:mode", next);
   try { d.plexContents().send("plex:app-mode", next); } catch {}   // Plex leaves the controller alone in TV mode
@@ -297,7 +366,7 @@ function startMode() {
   const c = d.config();
   const pick = c.startMode === "tv" || c.startMode === "pc" ? c.startMode : (c.lastMode || "pc");
   if (pick === "tv") setMode("tv", { remember: false });
-  else d.titlebar().send("titlebar:mode", "pc");
+  else { d.titlebar().send("titlebar:mode", "pc"); syncPc({ focus: true }); }
 }
 
 // ---- playing: hand over to Plex Web's player, come back after ----------------
@@ -316,14 +385,16 @@ function play({ ratingKey, resume }) {
 // Open something in PC mode (Search, Watchlist… until TV mode has them).
 function openInPc(hash) {
   setMode("pc");
-  const wc = d.plexContents();
-  if (hash) wc.executeJavaScript(`location.hash = ${JSON.stringify(hash)}`).catch(() => {});
+  if (!hash) return;
+  if (ownPc()) openWeb({ kind: "hash", hash });   // (Plex's settings pages: the Plex Web page)
+  else plexHash(hash);
 }
 
 function init(deps) {
   d = deps;
   profileToken = loadProfile();
   const fromTv = (e) => tvView && e.sender === tvView.webContents;
+  const fromPc = (e) => pcView && e.sender === pcView.webContents;
   // A code was approved (plex.tv/link, or in your browser): TV mode and PC mode are signed in
   const linked = async (token) => {
     linkToken = token;
@@ -332,7 +403,7 @@ function init(deps) {
   };
   // TV mode and our own tool pages (audio & subtitle tool) may use the server API.
   const fromApiPage = (e) => {
-    if (fromTv(e)) return true;
+    if (fromTv(e) || fromPc(e)) return true;
     try { return /\/(tracks\.html(\?|$)|tv\.html\?osd=1)/.test(e.senderFrame.url) && e.senderFrame.url.startsWith("file:"); } catch { return false; }
   };
 
@@ -507,6 +578,7 @@ function init(deps) {
           setWaiting(false);
           checkSignedIn();
           if (tvView) tvView.webContents.send("tv:signed-in");
+          if (pcView) pcView.webContents.send("pc:refresh");
           const w = d.win();   // back to PlexDeck
           if (w && !w.isDestroyed()) { if (w.isMinimized()) w.restore(); w.show(); w.focus(); }
           return;
@@ -607,6 +679,15 @@ function init(deps) {
     d.log(`pc mode: Plex's player keeps the video (couldn't tell what it plays: ${info && info.report ? "its report came, but not for this server" : "no report from the player, nothing in the server's list"})`);
   });
   ipcMain.on("tv:play", (e, item) => { if (fromTv(e)) play(item || {}); });
+  // ---- PC mode's own pages (pc.html) ----
+  ipcMain.on("pc:play", (e, item) => {
+    if (!fromPc(e) || !item || !/^\d+$/.test(String(item.key))) return;
+    const it = { key: String(item.key), resume: !!item.resume, at: item.at != null ? Math.max(0, Number(item.at) || 0) : null };
+    if (!d.playNative(it)) playInWeb(it);
+  });
+  ipcMain.on("pc:open-web", (e, what) => { if (fromPc(e)) openWeb(what || {}); });
+  ipcMain.on("pc:peek-back", (e) => { if (e.sender === d.plexContents()) closeWeb(); });
+  ipcMain.handle("plex:peeking", (e) => e.sender === d.plexContents() && peek && ownPc() && mode === "pc");
   ipcMain.on("tv:open-pc", (e, hash) => { if (fromTv(e)) openInPc(typeof hash === "string" ? hash : ""); });
   ipcMain.on("tv:settings", (e) => { if (fromTv(e)) d.openSettings(); });
   // TV mode's quit menu (Esc): quit for real, like the tray's Quit.
@@ -620,6 +701,12 @@ function init(deps) {
   });
   // Plex Web's player closed: back to TV mode if that's where it was started.
   ipcMain.on("plex:player-closed", (e) => {
+    if (e.sender === d.plexContents() && playingFromApp) {   // back to our PC pages
+      playingFromApp = false; peek = false;
+      syncPc({ focus: true });
+      if (pcView) pcView.webContents.send("pc:player-closed", true);
+      return;
+    }
     if (e.sender !== d.plexContents() || !playingFromTv) return;
     playingFromTv = false;
     setMode("tv");
@@ -640,6 +727,17 @@ module.exports = {
   browserSignIn: pcBrowserSignIn,
   signedOut: () => signedOut,
   view: () => tvView,
+  pcView: () => pcView, pcShown, syncPc,
+  // The app itself opens something in the Plex Web page (Plex's settings): it comes in front.
+  showWeb: () => { if (ownPc() && mode === "pc" && !peek) { peek = true; syncPc({ focus: true }); } },
+  // (the title bar's Home in PC mode: our own Home, if our pages are what PC mode shows)
+  pcHome: () => (ownPc() && mode === "pc" && !signedOut ? (closeWeb({ home: true }), true) : false),
+  pcClosed: (changed) => { if (pcView) { if (pcShown()) pcView.webContents.focus(); pcView.webContents.send("pc:player-closed", !!changed); } },
+  // The built-in player couldn't play it: Plex's own player does (like TV mode), then back here.
+  pcFailed: (item) => {
+    if (item && /^\d+$/.test(String(item.key)) && pcShown()) playInWeb({ key: String(item.key), resume: !!item.resume });
+    else if (pcView) pcView.webContents.send("pc:play-failed", item || null);
+  },
   mode: () => mode,
   isPlayingFromTv: () => playingFromTv,
 };

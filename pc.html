@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src https: http: data:; connect-src 'none';" />
+    <title>PlexDeck</title>
+    <link rel="stylesheet" href="pc.css" />
+  </head>
+  <body>
+    <!-- PC mode's own pages, in Plex Web's look: your libraries on the left, search on top. -->
+    <aside id="side">
+      <nav id="sideNav"></nav>
+      <button id="sideWeb" class="si" title="Opens the Plex Web page: music, photos, playlists, Plex's own settings">
+        <span class="ic" translate="no"></span><span class="lb">Plex Web page</span>
+      </button>
+    </aside>
+    <div id="wrap">
+      <header id="top">
+        <button id="navBack" class="tbtn" title="Back" translate="no"></button>
+        <button id="navFwd" class="tbtn" title="Forward" translate="no"></button>
+        <div id="searchBox">
+          <span class="ic" translate="no"></span>
+          <input id="search" type="text" placeholder="Search" spellcheck="false" autocomplete="off" />
+          <button id="searchClear" title="Clear" translate="no" hidden>×</button>
+        </div>
+        <div id="who" translate="no"></div>
+      </header>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <div id="toast" hidden translate="no"></div>
+    <script src="i18n-dom.js"></script>
+    <script src="pc.js"></script>
+  </body>
+</html>

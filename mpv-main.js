@@ -19,7 +19,7 @@ const refresh = require("./refresh");
 let d = null;           // from main.js: win(), contentBounds(), preload, tvView(), onClosed()
 let host = null;        // the window mpv draws into
 let osd = null;         // our controls, on top
-let origin = "tv";      // where playback started: "tv" or "pc"
+let origin = "tv";      // where playback started: "tv", "pc" (taken over from Plex Web's player) or "app" (PC mode's own pages)
 let mini = false;       // PC mode: playing small in a corner while you browse
 let lastFps = 0;        // the video's frame rate (refresh-rate matching after the mini player)
 let lastVideo = null;   // { fps, hdrVideo } from Plex, for the screen (see prepareDisplay)
@@ -78,7 +78,7 @@ function place() {
   if (alive(osd)) osd.setBounds(b);
 }
 function setMini(on) {
-  if (!host || origin !== "pc" || mini === !!on) return;
+  if (!host || origin === "tv" || mini === !!on) return;
   mini = !!on;
   place();
   toOsd({ event: "mini", value: mini });
@@ -86,7 +86,7 @@ function setMini(on) {
     // Browsing again: Plex gets the keyboard; the screen goes back to its own refresh rate.
     restoreDisplay();
     d.win().focus();
-    d.plexContents().focus();
+    ((origin === "app" && d.appContents()) || d.plexContents()).focus();
   } else {
     osd.focus();
     if (lastVideo) prepareDisplay();
@@ -139,6 +139,7 @@ function closedOutside(why = "a player window was closed from outside") {
   plog(`close: ${why}`);
   stop();
   if (origin === "pc") d.plexContents().send("plex:native-closed");
+  else if (origin === "app") d.appClosed(true);
   else d.onClosed(true);   // (where it got to: the page reloads)
 }
 
@@ -449,7 +450,7 @@ function open(item) {
   host.showInactive();
   // What to play goes along in the address, so the controls have it as soon as they're ready.
   osd.loadFile(path.join(__dirname, "tv.html"), { query: {
-    osd: "1", key: String(item.key || ""), resume: item.resume ? "1" : "0", at: item.at != null ? String(item.at) : "", pc: origin === "pc" ? "1" : "0",
+    osd: "1", key: String(item.key || ""), resume: item.resume ? "1" : "0", at: item.at != null ? String(item.at) : "", pc: origin !== "tv" ? "1" : "0",
     media: /^\d+$/.test(String(item.media || "")) ? String(item.media) : "",   // a version (Play Version)
   } });
   osd.webContents.once("did-finish-load", () => { osd.show(); osd.focus(); });
@@ -641,6 +642,7 @@ function init(deps) {
     plog(`close: from the controls${why ? ` — ${why}` : ""} (in front: ${f === osd ? "the player" : f === d.win() ? "PlexDeck's window" : f ? "another PlexDeck window" : "another program"})`);
     stop();
     if (origin === "pc") { const wc = d.plexContents(); wc.focus(); wc.send("plex:native-closed"); }
+    else if (origin === "app") d.appClosed(!!changed);
     else d.onClosed(!!changed);
   });
   // The controls couldn't play it with mpv: let TV mode use the built-in player.
@@ -649,6 +651,7 @@ function init(deps) {
     plog("fallback: the controls couldn't play it with mpv");
     stop();
     if (origin === "pc") { d.plexContents().send("plex:native-failed", item); return; }
+    if (origin === "app") { d.appFailed(item); return; }
     const tv = d.tvView();
     if (tv) tv.webContents.send("native:failed", item);
   });
@@ -676,4 +679,11 @@ const controls = () => (osd && !osd.isDestroyed() && !mini ? osd : null);
 // from mpv, but not while a video plays (then what was found last).
 const speakers = () => (proc ? Promise.resolve(audioInfo) : probeAudio());
 module.exports = { init, available, stop, isOpen: () => !!host, state, command, controls, osdView: () => (alive(osd) ? osd : null),
-  speakers, speakersNow: () => audioInfo, log: plog };
+  speakers, speakersNow: () => audioInfo, log: plog,
+  // PC mode's own pages play an item: false = the built-in player can't (off in the settings,
+  // mpv missing, a Watch Together room), Plex's own player takes it.
+  playFromApp: (item) => {
+    if (!d || d.config().pcPlayerEngine === "plex" || !available() || inRoom()) return false;
+    origin = "app";
+    return !!open(item);
+  } };

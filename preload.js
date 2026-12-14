@@ -154,11 +154,34 @@ if (location.protocol === "file:") {
     tvSettings: () => ipcRenderer.send("tv:settings"),
     openTracks: (key) => ipcRenderer.send("tracks:open", key || ""),
     tvQuit: () => ipcRenderer.send("tv:quit"),
+    // PC mode's own pages (pc.html)
+    pcPlay: (item) => ipcRenderer.send("pc:play", item),
+    pcOpenWeb: (what) => ipcRenderer.send("pc:open-web", what || {}),
+    onPc: (name, cb) => {
+      if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
+    },
     onTv: (name, cb) => {
       if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update", "tv:signed-in"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
   });
 } else if (/^https?:$/.test(location.protocol) && window.top === window) {
+  // PC mode's own pages opened this page for something they don't have yet: a way back.
+  (() => {
+    let pill = null;
+    const show = (on) => {
+      if (!on) { if (pill) pill.remove(); pill = null; return; }
+      if (pill || !document.body) return;
+      pill = document.createElement("button");
+      pill.textContent = `‹  ${tr("Back to PlexDeck")}`;
+      pill.style.cssText = "position:fixed;left:18px;bottom:18px;z-index:2147483647;height:40px;padding:0 20px;border-radius:20px;" +
+        "border:1px solid rgba(255,255,255,.22);background:#0b0b0b;color:#fff;font:600 14px 'Segoe UI',sans-serif;cursor:pointer;box-shadow:0 8px 28px rgba(0,0,0,.6)";
+      pill.addEventListener("click", () => ipcRenderer.send("pc:peek-back"));
+      document.body.appendChild(pill);
+    };
+    ipcRenderer.on("plex:peek", (_e, on) => show(!!on));
+    const ask = () => ipcRenderer.invoke("plex:peeking").then((on) => show(!!on)).catch(() => {});
+    if (document.body) ask(); else window.addEventListener("DOMContentLoaded", ask);
+  })();
   plexExtras();
 }
 

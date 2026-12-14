@@ -249,14 +249,18 @@ function focusInUse() {
   if (!win) return;
   const player = mpv.controls();
   if (player) { player.focus(); return; }
-  (settingsView ? settingsView.webContents : (tv.mode() === "tv" && tv.view() ? tv.view().webContents : wc())).focus();
+  (settingsView ? settingsView.webContents : (tv.mode() === "tv" && tv.view() ? tv.view().webContents : activeWc())).focus();
 }
 
-function goHome() { wc().loadURL(plexUrl()); }
+// What PC mode shows: our own pages (pc.html) or Plex Web's
+const activeWc = () => (tv.pcShown() ? tv.pcView().webContents : wc());
+function goHome() { if (tv.pcHome()) return; wc().loadURL(plexUrl()); }
 function navigate(direction, contents) {
   const now = Date.now();
   if (now - lastNavAt < 350) return;   // side buttons can arrive twice (mouse event + app-command)
   lastNavAt = now;
+  // Our own PC pages go back themselves (their pages are steps in one document's history)
+  if (!contents && tv.pcShown()) { tv.pcView().webContents.send("pc:nav", direction < 0 ? -1 : 1); return; }
   const h = (contents || wc()).navigationHistory;
   if (direction < 0 && h.canGoBack()) h.goBack();
   if (direction > 0 && h.canGoForward()) h.goForward();
@@ -267,6 +271,7 @@ function openPlexSettings(hash) {
   closeSettings();
   const base = plexUrl().replace(/#.*$/, "");
   wc().loadURL(`${base}${hash}`);
+  tv.showWeb();
 }
 
 // ---- page styles -----------------------------------------------------------
@@ -368,7 +373,8 @@ function onSettingChanged(key) {
   if (key === "theme") applyWindowColors();
   if (key === "startWithWindows") registerStartWithWindows(config.startWithWindows);
   if (key in prefsForPage()) all.forEach((c) => c.send("plex:prefs", prefsForPage()));
-  if (key === "source" || key === "serverUrl") goHome();
+  if (key === "source" || key === "serverUrl") wc().loadURL(plexUrl());
+  if (key === "pcInterface") tv.syncPc({ focus: true });
   if (settingsView) settingsView.webContents.send("settings:changed", publicSettings());
   if (key === "autoMode") win.webContents.send("settings:changed", publicSettings());   // the Auto button in the title bar
   if (tv.view()) tv.view().webContents.send("tv:prefs", publicSettings());
@@ -476,7 +482,7 @@ function onShortcut(event, input) {
   const key = input.key;
   const ctrl = input.control || input.meta;
   let action = null;
-  if (key === "F5") action = () => wc().reload();
+  if (key === "F5") action = () => activeWc().reload();
   else if (key === "F11") action = toggleFullScreen;
   else if (key === "F10") action = () => tv.setMode(tv.mode() === "tv" ? "pc" : "tv");
   else if (input.alt && !ctrl && key === "ArrowLeft") action = () => navigate(-1);
@@ -499,6 +505,7 @@ function layout() {
   const bounds = { x: 0, y: top, width, height: Math.max(0, height - top) };
   view.setBounds(bounds);
   if (tv.view()) tv.view().setBounds(bounds);
+  if (tv.pcView()) tv.pcView().setBounds(bounds);
   if (settingsView) settingsView.setBounds(bounds);
   if (splashView) splashView.setBounds(bounds);
 }
@@ -725,7 +732,7 @@ function closeSettings() {
   settingsView = null;
   wc().send("plex:overlay", false);
   if (tv.view()) tv.view().webContents.send("tv:overlay", false);
-  if (tv.mode() === "tv" && tv.view()) tv.view().webContents.focus(); else wc().focus();
+  if (tv.mode() === "tv" && tv.view()) tv.view().webContents.focus(); else activeWc().focus();
 }
 
 // ---- settings backup ----------------------------------------------------------
@@ -737,7 +744,7 @@ const SETTING_NAMES = {
   skipCreditsDelay: N_("Credits skip delay"), autoPlay: N_("Auto Play"), autoPlayCountdown: N_("Auto Play Countdown"), upNextAt: N_("Show Up Next"), specialsInOrder: N_("Specials in airing order"),passoutHours: N_("Passout Protection"), rewindOnResume: N_("Rewind Video on Resume"), jumpBack: N_("Jump back"), jumpForward: N_("Jump forward"), textSize: N_("Text size"), fontFamily: N_("Font"), plexColours: N_("Plex colours"),
   keyboardNav: N_("Arrow-key navigation"), controller: N_("Game controller"), startMaximized: N_("Start maximised"), theme: N_("Theme"),
   minimizeToTray: N_("Minimise to the tray"),startWithWindows: N_("Start with Windows"), startMode: N_("Start in"), autoMode: N_("Switch mode by itself"), askUserAtStart: N_("Ask who's watching"), heroTitle: N_("Title Style"),
-  pcPlayerEngine: N_("PC mode player"), playerEngine: N_("TV mode player"), hdr: N_("HDR"), passthrough: N_("Surround passthrough"),
+  pcInterface: N_("PC Mode Shows"), pcPlayerEngine: N_("PC mode player"), playerEngine: N_("TV mode player"), hdr: N_("HDR"), passthrough: N_("Surround passthrough"),
   matchRefresh: N_("Match refresh rate"), videoNativeRes: N_("Play at full resolution"), autoHdr: N_("Switch HDR on for HDR videos"), rtxUpscale: N_("RTX Super Resolution"), rtxHdr: N_("RTX Video HDR"), defaultVolume: N_("Volume"), hwDecode: N_("Hardware decoding"), subSize: N_("Subtitle size"),
   subColor: N_("Subtitle colour"), subPosition: N_("Subtitle position"), subBackground: N_("Subtitle background"),
   preferredAudioLang: N_("Audio language"), autoSubtitles: N_("Subtitles on by themselves"), preferredSubtitleLang: N_("Subtitle language"),
@@ -1203,6 +1210,7 @@ function settingsMenu() {
       choice(tr("Theme Music Volume"), "themeVolume", THEME_LEVELS.map((x) => ({ v: x.v, l: tr(x.l) })), { fmt: percent }),
       toggle(tr("Music Visualiser"), "musicVisualiser"),
       { type: "separator" },
+      choice(tr("PC Mode Shows"), "pcInterface", [{ v: "own", l: tr("PlexDeck's own pages (new)") }, { v: "web", l: tr("The Plex Web page") }]),
       choice(tr("Start In"), "startMode", [{ v: "last", l: tr("The mode I used last") }, { v: "pc", l: tr("PC mode") }, { v: "tv", l: tr("TV mode") }]),
       toggle(tr("Switch Mode by Itself"), "autoMode"),
     ] },
@@ -1303,7 +1311,7 @@ function menuTemplate() {
         { label: tr("Audio & subtitle tool…"), click: () => openTrackTool() },
         { type: "separator" },
         { label: tr("Check for updates…"), click: () => checkForUpdates(true) },
-        { label: tr("Reload"), ...shortcut("F5"), click: () => wc().reload() },
+        { label: tr("Reload"), ...shortcut("F5"), click: () => activeWc().reload() },
         { type: "separator" },
         { label: tr("Exit"), click: () => app.quit() },
       ],
@@ -1479,6 +1487,7 @@ app.whenReady().then(() => {
   tv.init({
     log: (msg) => mpv.log(msg),   // (the player log, player-log.txt in the settings folder)
     box: (o) => appDialog.box(o),   // (a message in PlexDeck's own look)
+    playNative: (item) => mpv.playFromApp(item),   // (PC mode's own pages: straight into the built-in player)
     win: () => win,
     plexContents: () => wc(),
     titlebar: () => win.webContents,
@@ -1522,6 +1531,9 @@ app.whenReady().then(() => {
     win: () => win,
     preload: PRELOAD,
     tvView: () => tv.view(),
+    appContents: () => (tv.pcShown() ? tv.pcView().webContents : null),
+    appClosed: (changed) => tv.pcClosed(changed),
+    appFailed: (item) => tv.pcFailed(item),
     onShortcut,
     toggleFullScreen,
     // Where the video goes: everything under our title bar (all of it in full screen).
