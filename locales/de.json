@@ -1010,5 +1010,17 @@
   "Track": "Titel",
   "Tracks": "Titel",
   "Written by": "Drehbuch",
-  "Your rating: {n} of 5": "Deine Bewertung: {n} von 5"
+  "Your rating: {n} of 5": "Deine Bewertung: {n} von 5",
+  "Actor": "Schauspieler",
+  "Friends' Home": "Startseite von Freunden",
+  "People": "Personen",
+  "Producer": "Produzent",
+  "Saved": "Gespeichert",
+  "Search…": "Suchen…",
+  "Subtitles added": "Untertitel hinzugefügt",
+  "Upload…": "Hochladen…",
+  "Visible on": "Sichtbar auf",
+  "Writer": "Drehbuchautor",
+  "That file is too big for a subtitle": "Die Datei ist für einen Untertitel zu groß",
+  "Unable to upload subtitle file": "Untertiteldatei konnte nicht hochgeladen werden"
 }

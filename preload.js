@@ -162,6 +162,7 @@ if (location.protocol === "file:") {
     pcOpenUrl: (url) => ipcRenderer.send("pc:open-url", url),
     pcFullscreen: () => ipcRenderer.send("pc:fullscreen"),
     pcSaveFile: (key) => ipcRenderer.invoke("pc:save-file", key),
+    pcUploadSubtitle: (key) => ipcRenderer.invoke("pc:upload-subtitle", key),
     pcPlayers: () => ipcRenderer.invoke("pc:players"),
     pcCast: (what) => ipcRenderer.invoke("pc:cast", what),
     onPc: (name, cb) => {

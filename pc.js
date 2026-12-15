@@ -217,6 +217,7 @@ function badge(m) {
 const progress = (m) => (m.viewOffset && m.duration ? `<div class="prog"><i style="width:${Math.max(2, Math.min(100, Math.round(m.viewOffset / m.duration * 100)))}%"></i></div>` : "");
 // own: the card stands on its title's own page (a season under its show, an episode under its
 // season), so it doesn't repeat the show's name. wide: a 16:9 picture (episodes).
+const lk = (text, hash) => (hash ? `<a data-go="${esc(hash)}">${esc(text)}</a>` : esc(text));
 function card(m, { wide = false, own = false, big = false, plain = false } = {}) {
   known.set(String(m.ratingKey), m);
   const t = m.type, ep = t === "episode", season = t === "season";
@@ -224,14 +225,20 @@ function card(m, { wide = false, own = false, big = false, plain = false } = {})
   const pic = wide ? img(m.thumb || m.grandparentArt || m.art, 568, 320)
     : sq ? img(t === "playlist" ? m.composite || m.thumb : t === "track" ? m.parentThumb || m.thumb || m.grandparentThumb : m.thumb, 330, 330)
       : img(ep ? m.grandparentThumb || m.parentThumb || m.thumb : season ? m.thumb || m.parentThumb : m.thumb, 330, 495);
-  let l1 = m.title || "", l2 = "", l3 = "";
+  // the lines under it, and where each leads (like Plex's: the show, the episode, its season)
+  const self = t === "collection" ? `#/col/${m.ratingKey}` : t === "playlist" ? `#/pl/${m.ratingKey}` : `#/item/${m.ratingKey}`, to = (key) => (key ? `#/item/${key}` : "");
+  let l1 = m.title || "", l2 = "", l3 = "", g1 = t === "track" ? "" : self, g2 = "", l3h = "";
   if (ep && own) { l2 = tr("Episode {n}", { n: m.index ?? "?" }); }
-  else if (ep) { l1 = m.grandparentTitle || m.title; l2 = m.title || ""; l3 = `S${m.parentIndex ?? "?"} · E${m.index ?? "?"}`; }
+  else if (ep) {
+    l1 = m.grandparentTitle || m.title; l2 = m.title || ""; l3 = `S${m.parentIndex ?? "?"} · E${m.index ?? "?"}`;
+    g1 = to(m.grandparentRatingKey) || self; g2 = self;
+    l3h = `${lk(`S${m.parentIndex ?? "?"}`, to(m.parentRatingKey))} · ${lk(`E${m.index ?? "?"}`, self)}`;
+  }
   else if (season && own) { l2 = count(m.leafCount, N_("1 episode"), N_("{n} episodes")); }
-  else if (season) { l1 = m.parentTitle || m.title; l2 = m.title || ""; }
+  else if (season) { l1 = m.parentTitle || m.title; l2 = m.title || ""; g1 = to(m.parentRatingKey) || self; g2 = self; }
   else if (t === "movie" || t === "show") l2 = m.year || "";
-  else if (t === "album") { l2 = m.parentTitle || ""; l3 = m.year || ""; }
-  else if (t === "track") { l2 = m.grandparentTitle || m.originalTitle || ""; l3 = m.parentTitle || ""; }
+  else if (t === "album") { l2 = m.parentTitle || ""; l3 = m.year || ""; g2 = to(m.parentRatingKey); }
+  else if (t === "track") { l2 = m.grandparentTitle || m.originalTitle || ""; l3 = m.parentTitle || ""; g2 = to(m.grandparentRatingKey); l3h = lk(l3, to(m.parentRatingKey)); }
   else if (t === "collection") l2 = plain ? itemsText(m.childCount) : collectionText(m);
   else if (t === "playlist") l2 = itemsText(m.leafCount);
   const tip = [l1, l2, l3].filter(Boolean).join(" — ");
@@ -239,7 +246,7 @@ function card(m, { wide = false, own = false, big = false, plain = false } = {})
     `<div class="im"${bg(pic)}>${badge(m)}${progress(m)}<div class="ov"><button class="play" data-play="1" title="${esc(m.viewOffset ? tr("Resume") : tr("Play"))}">${ICON.play}</button>` +
     (S && S.owned && (VIDEO.has(t) || t === "artist" || t === "album") ? `<button class="edit" data-edit="1" title="${esc(tr("Edit"))}">${ICON.pencil}</button>` : "") +
     `<button class="more" data-more="1" title="${esc(tr("More Actions"))}">${ICON.dots}</button></div></div>` +
-    `<div class="t">${esc(l1)}</div>${l2 !== "" ? `<div class="s">${esc(l2)}</div>` : ""}${l3 !== "" ? `<div class="s">${esc(l3)}</div>` : ""}</div>`;
+    `<div class="t">${lk(l1, g1)}</div>${l2 !== "" ? `<div class="s">${lk(l2, g2)}</div>` : ""}${l3 !== "" ? `<div class="s">${l3h || esc(l3)}</div>` : ""}</div>`;
 }
 const isContinue = (h) => /continueWatching|ondeck|inprogress/i.test(h.hubIdentifier || "") || /^continue watching$/i.test(h.title || "");
 function hubHtml(h, opt = {}) {
@@ -857,6 +864,38 @@ async function loadGridPage(p) {
   } catch { mine.loaded.delete(p); }
 }
 
+// ---- a person (an actor, a director): who they are and their movies and shows --------------------
+// Plex's own card leads to that library filtered by them; here it is their page: the photo, when
+// and where they were born and the biography (Plex's online metadata), then their movies and
+// shows from all your movie and TV libraries, newest first.
+const people = new Map();   // a person's id → their photo, as a title's cast gave it
+const PERSON_KINDS = ["actor", "director", "writer", "producer"];
+const personHash = (kind, r) => `#/person/${kind}/${r.id}/${r.tagKey || "-"}/${encodeURIComponent(r.tag || "")}`;
+async function personPage(kind, id, tagKey, name) {
+  if (!PERSON_KINDS.includes(kind) || !/^\d+$/.test(String(id))) return { head: { title: "" }, html: nothing() };
+  const libs = sections.filter((s) => s.type === "movie" || s.type === "show");
+  const [found, bio] = await Promise.all([
+    Promise.all(libs.map((s) => api(`/library/sections/${s.key}/all`, { [kind]: id }).then((r) => mc(r).Metadata || [], () => null))),
+    /^[0-9a-f]{20,}$/.test(tagKey || "") ? desktop.tvProvider(`https://discover.provider.plex.tv/library/people/${tagKey}`).then((r) => (mc(r).Metadata || [])[0] || null, () => null) : null,
+  ]);
+  if (libs.length && found.every((x) => x === null)) throw new Error("no libraries");
+  const seen = new Set();   // (the same title in two libraries: once)
+  const all = found.flat().filter((m) => m && cardable(m) && !seen.has(m.guid || m.ratingKey) && seen.add(m.guid || m.ratingKey))
+    .sort((a, b) => (Number(b.year) || 0) - (Number(a.year) || 0) || String(a.title).localeCompare(String(b.title)));
+  const movies = all.filter((m) => m.type === "movie"), shows = all.filter((m) => m.type === "show");
+  const born = bio && bio.bornAt ? longDate(String(bio.bornAt).slice(0, 10)) : "";
+  const photo = people.get(String(id)) || (bio && bio.thumb) || "";
+  const by = kind === "director";
+  const group = (list, title) => (list.length ? `<section class="hub pgroup"><div class="hh"><h2>${esc(title)}</h2></div><div class="wrapgrid">${list.map((m) => card(m)).join("")}</div></section>` : "");
+  return { head: { title: name, sub: tr(by ? "Director" : kind === "writer" ? "Writer" : kind === "producer" ? "Producer" : "Actor"), slider: true },
+    html: `<div class="item"><div class="detail"><div class="pcol"><div class="poster"${bg(img(photo, 500, 750))}></div></div><div class="info"><h1>${esc(name)}</h1>` +
+      (born ? `<div class="line"><span>${esc(bio.birthPlace ? tr("Born {date} in {place}", { date: born, place: bio.birthPlace }) : tr("Born {date}", { date: born }))}</span></div>` : "") +
+      `<div class="line">${movies.length ? `<span>${esc(count(movies.length, N_("1 movie"), N_("{n} movies")))}</span>` : ""}${shows.length ? `<span>${esc(count(shows.length, N_("1 show"), N_("{n} shows")))}</span>` : ""}</div>` +
+      `<div class="bio">${summaryHtml((bio && bio.summary) || "")}</div></div></div>` +
+      (all.length ? group(movies, tr(by ? "Movies directed by {name}" : "Movies with {name}", { name })) + group(shows, tr(by ? "TV shows directed by {name}" : "TV shows with {name}", { name }))
+        : stateHtml(`<b>${esc(tr("{title} — nothing here", { title: name }))}</b>`)) + "</div>" };
+}
+
 // ---- collections and playlists ----------------------------------------------------------------
 const kindCount = (n, subtype) => (subtype === "movie" ? count(n, N_("1 Movie"), N_("{n} Movies")) : subtype === "show" ? count(n, N_("1 Show"), N_("{n} Shows")) : count(n, N_("1 Item"), N_("{n} Items")));
 async function collectionPage(key) {
@@ -988,10 +1027,81 @@ function streamMenu(m, kind, btn) {
     route({ keepScroll: true });
   };
   const rows = [...(kind === "sub" ? [{ l: tr("Off"), on: !list.some((s) => s.selected), do: () => set(0) }] : []),
-    ...list.map((s) => ({ l: streamName(s), post: kind === "audio" && s.title && s.title !== s.displayTitle ? `<small>${esc(s.title)}</small>` : "", on: !!s.selected, do: () => set(s.id) }))];
+    ...list.map((s) => ({ l: streamName(s), post: kind === "audio" && s.title && s.title !== s.displayTitle ? `<small>${esc(s.title)}</small>` : "", on: !!s.selected, do: () => set(s.id) })),
+    ...(kind === "sub" ? [{ sep: true }, { l: tr("Search…"), do: () => subSearchBox(m) }, ...(S.owned ? [{ l: tr("Upload…"), do: () => uploadSubtitle(m) }] : [])] : [])];
   const r = btn.getBoundingClientRect();
   openMenu(rows, r.left, r.bottom + 4);
   menuFrom = btn;
+}
+// Subtitles → Search…: your server looks them up (OpenSubtitles and the other providers set up
+// on it) in the language you pick, optionally by another title; the one you click is downloaded
+// next to the video and chosen.
+const SUB_LANGS = [["en", "English"], ["sv", "Svenska"], ["da", "Dansk"], ["no", "Norsk"], ["fi", "Suomeksi"], ["de", "Deutsch"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"],
+  ["pt", "Português"], ["pt-BR", "Português Brasileiro"], ["nl", "Nederlands"], ["pl", "Polski"], ["cs", "Čeština"], ["sk", "Slovenčina"], ["hu", "Magyar"], ["ro", "Română"], ["hr", "Hrvatski"],
+  ["sr", "српски језик"], ["bg", "български език"], ["el", "Ελληνικά"], ["tr", "Türkçe"], ["ru", "русский язык"], ["uk", "українська"], ["et", "Eesti"], ["lv", "Latviešu valoda"],
+  ["lt", "Lietuvių kalba"], ["is", "Íslenska"], ["he", "עברית"], ["ar", "العربية"], ["fa", "فارسی"], ["hi", "हिन्दी"], ["th", "ไทย"], ["vi", "Tiếng Việt"], ["id", "Bahasa Indonesia"],
+  ["ms", "Bahasa Melayu"], ["ko", "한국어"], ["zh", "中文"], ["ja", "日本語"]];
+let subToken = 0;
+function subSearchBox(m) {
+  const st = streamsOf(m);
+  let lang = "en";
+  try { lang = localStorage.getItem("ppd-pc-sublang") || "en"; } catch {}
+  const file = st.part && st.part.file ? String(st.part.file).split(/[\\/]/).pop() : m.title || "";
+  closeInfo();
+  $("info").hidden = false;
+  $("info").innerHTML = `<div class="box subs"><div class="bh"><span>${esc(tr("Subtitles"))}</span><span class="grow"></span><button class="nb" data-closeinfo="1">×</button></div>` +
+    `<div class="bb"><div class="subq"><select id="subLang">${SUB_LANGS.map(([c, n]) => `<option value="${c}"${c === lang ? " selected" : ""}>${esc(n)}</option>`).join("")}</select>` +
+    `<input id="subTitle" type="text" placeholder="${esc(file)}"></div><div id="subList"></div></div></div>`;
+  const list = $("subList");
+  let found = [];
+  const run = async () => {
+    const my = ++subToken;
+    list.innerHTML = stateHtml('<div class="spin"></div>', "small");
+    const q = { language: $("subLang").value, hearingImpaired: 0, forced: 0 };
+    if ($("subTitle").value.trim()) q.title = $("subTitle").value.trim();
+    const r = await api(`/library/metadata/${m.ratingKey}/subtitles`, q).then((x) => mc(x).Stream || [], () => null);
+    if (my !== subToken || !list.isConnected) return;
+    found = (r || []).slice().sort((a, b) => (b.perfectMatch ? 1 : 0) - (a.perfectMatch ? 1 : 0) || (Number(b.score) || 0) - (Number(a.score) || 0)).slice(0, 60);
+    list.innerHTML = !r ? stateHtml(esc(tr("Couldn't reach the server")), "small") : !found.length ? stateHtml(esc(tr("Nothing found")), "small")
+      : found.map((s, i) => `<button class="subrow" data-subi="${i}"><span class="lx"><b>${esc(s.title || s.displayTitle || "")}</b>` +
+        `<small>${esc([`${s.displayTitle || s.language || ""} (${[String(s.codec || "srt").toUpperCase(), s.providerTitle].filter(Boolean).join(" ")})`, s.perfectMatch ? tr("Perfect match") : "", s.hearingImpaired ? "SDH" : "", s.downloaded ? tr("Downloaded") : ""].filter(Boolean).join(" · "))}</small></span>` +
+        `<i>${esc(s.score != null ? String(s.score) : "")}</i></button>`).join("");
+  };
+  $("subLang").addEventListener("change", () => { try { localStorage.setItem("ppd-pc-sublang", $("subLang").value); } catch {} run(); });
+  $("subTitle").addEventListener("keydown", (e) => { if (e.key === "Enter") run(); });
+  $("subTitle").addEventListener("change", run);
+  list.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-subi]"), s = b && found[Number(b.dataset.subi)];
+    if (!s) return;
+    const my = ++subToken, had = new Set(st.subs.map((x) => String(x.id)));
+    list.innerHTML = stateHtml(`<div class="spin"></div><div>${esc(tr("Downloading…"))}</div>`, "small");
+    const ok = await desktop.tvApiSend("PUT", `/library/metadata/${m.ratingKey}/subtitles`, { key: s.key, codec: s.codec || "srt", language: s.languageCode || s.languageTag || s.language || "",
+      hearingImpaired: s.hearingImpaired ? 1 : 0, forced: s.forced ? 1 : 0, providerTitle: s.providerTitle || "" }).then(() => true, () => false);
+    // the server fetches it in the background: look for the new subtitle a few times, then pick it
+    for (let i = 0; ok && i < 15; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (my !== subToken || !list.isConnected) return;
+      const now = (mc(await api(`/library/metadata/${m.ratingKey}`).catch(() => null)).Metadata || [])[0];
+      const fresh = now && streamsOf(now).subs.find((x) => !had.has(String(x.id)));
+      if (fresh) {
+        if (st.part) await desktop.tvApiSend("PUT", `/library/parts/${st.part.id}`, { subtitleStreamID: fresh.id, allParts: 1 }).catch(() => {});
+        closeInfo();
+        toast(tr("Subtitles added"));
+        route({ keepScroll: true });
+        return;
+      }
+    }
+    if (my === subToken && list.isConnected) list.innerHTML = stateHtml(esc(ok ? tr("It didn't arrive, try another one") : tr("Couldn't download it")), "small");
+  });
+  run();
+}
+// Subtitles → Upload…: a subtitle file of yours goes to the server, next to the video.
+async function uploadSubtitle(m) {
+  const r = await desktop.pcUploadSubtitle(String(m.ratingKey)).catch(() => "fail");
+  if (r === "cancel") return;
+  if (r !== "ok") return toast(r === "big" ? tr("That file is too big for a subtitle") : tr("Unable to upload subtitle file"));
+  toast(tr("Subtitles added"));
+  setTimeout(() => { if (location.hash === `#/item/${m.ratingKey}`) route({ keepScroll: true }); }, 2500);
 }
 // The summary shows three lines; "More" opens the rest (only there when there is more).
 const summaryHtml = (text) => (text ? `<div class="summary clamp">${esc(text)}</div><button class="summore" data-summore="1" hidden><span>${esc(tr("More"))}</span>${ICON.down}</button>` : "");
@@ -1035,7 +1145,8 @@ async function itemPage(key) {
   const link = (k, text) => `<a data-go="#/item/${esc(k)}">${esc(text)}</a>`;
   const h1 = ep ? link(m.grandparentRatingKey, m.grandparentTitle || "") : season ? link(m.parentRatingKey, m.parentTitle || "") : esc(m.title);
   const sub2 = ep || season ? `<div class="sub2">${esc(m.title || "")}</div>` : "";
-  const by = movie && tags(m.Director, 2) ? `<div class="by">${esc(tr("Directed by {name}", { name: tags(m.Director, 2) }))}</div>` : "";
+  const dirs = movie ? (m.Director || []).slice(0, 2) : [];
+  const by = dirs.length ? `<div class="by">${esc(tr("Directed by {name}", { name: "\u0001" })).replace("\u0001", dirs.map((d) => lk(d.tag || "", d.id ? personHash("director", d) : "")).join(", "))}</div>` : "";
   const leaves = Number(m.leafCount) || 0, seen = Number(m.viewedLeafCount) || 0;
   const genres = (m.Genre || []).map((g) => g.tag).filter(Boolean);
   const span = (x) => (x ? (String(x).startsWith("<") ? x : `<span>${esc(x)}</span>`) : "");
@@ -1086,7 +1197,7 @@ async function itemPage(key) {
   if (roles.length) {
     below += `<section class="hub"><div class="hh"><h2>${esc(tr("Cast & Crew"))}</h2><span class="grow"></span>` +
       `<button class="pg" data-scroll="-1">${ICON.left}</button><button class="pg" data-scroll="1">${ICON.right}</button></div><div class="row">` +
-      roles.map((r) => `<div class="card round person"${sec && r.id ? ` data-person="${esc(r.id)}" data-sec="${esc(sec.key)}"` : ""} data-name="${esc(r.tag || "")}" title="${esc(r.tag || "")}"><div class="im"${bg(img(r.thumb, 330, 330))}></div><div class="t">${esc(r.tag)}</div><div class="s">${esc(r.role || "")}</div></div>`).join("") + "</div></section>";
+      roles.map((r) => { if (r.id && r.thumb) people.set(String(r.id), r.thumb); return `<div class="card round person"${r.id ? ` data-go="${esc(personHash("actor", r))}"` : ""} title="${esc(r.tag || "")}"><div class="im"${bg(img(r.thumb, 330, 330))}></div><div class="t">${esc(r.tag)}</div><div class="s">${esc(r.role || "")}</div></div>`; }).join("") + "</div></section>";
   }
   below += hubs.map((h) => hubHtml(h)).join("");
   // the bar above: the season or episode before and after this one, and all of them
@@ -1123,18 +1234,33 @@ async function musicPage(m, sec) {
 // ---- Search, like Plex's ------------------------------------------------------------------------
 // As you type, the best results drop down under the box (a row each: its picture, what it is,
 // where it's from, Play and ⋮). Enter lists them all on a page, with a chip per kind.
+const PERSON_LABEL = { actor: N_("Actor"), director: N_("Director"), writer: N_("Writer"), producer: N_("Producer") };
 const KIND = { movie: N_("Movie"), show: N_("Show"), season: N_("Season"), episode: N_("Episode"), artist: N_("Artist"), album: N_("Album"), track: N_("Track"), collection: N_("Collection"), clip: N_("Video") };
 const PIVOTS = [["top", N_("Top Results"), null], ["movie", N_("Movies"), ["movie"]], ["show", N_("Shows"), ["show"]], ["episode", N_("Episodes"), ["episode"]], ["artist", N_("Artists"), ["artist"]],
-  ["album", N_("Albums"), ["album"]], ["track", N_("Tracks"), ["track"]], ["other", N_("Other Videos"), ["clip", "collection", "season"]]];
+  ["album", N_("Albums"), ["album"]], ["track", N_("Tracks"), ["track"]], ["people", N_("People"), ["person"]], ["other", N_("Other Videos"), ["clip", "collection", "season"]]];
 let searchHits = { text: "", items: [] }, searchPivot = "top";
 async function searchFor(text) {
   if (searchHits.text === text) return searchHits.items;
-  const r = mc(await api("/library/search", { query: text, limit: 100, searchTypes: "movies,music,otherVideos,tv", includeCollections: 1, includeExternalMedia: 1 }));
-  const items = (r.SearchResult || []).map((x) => x.Metadata).filter((m) => m && cardable(m));
+  const r = mc(await api("/library/search", { query: text, limit: 100, searchTypes: "movies,music,otherVideos,people,tv", includeCollections: 1, includeExternalMedia: 1 }));
+  // (a person comes once per library they are in: one row for all of them)
+  const who = new Set();
+  const items = (r.SearchResult || []).map((x) => {
+    const d = x.Directory;
+    if (!d || d.type !== "tag") return x.Metadata;
+    const kind = String(d.filter || "").split("=")[0];
+    if (!d.id || !PERSON_KINDS.includes(kind) || who.has(`${kind}:${d.id}`)) return null;
+    who.add(`${kind}:${d.id}`);
+    return { type: "person", kind, id: d.id, tag: d.tag || "", tagKey: d.tagKey || "", thumb: d.thumb || "" };
+  }).filter((m) => m && (m.type === "person" || cardable(m)));
   searchHits = { text, items };
   return items;
 }
 function hitRow(m) {
+  if (m.type === "person") {
+    if (m.thumb) people.set(String(m.id), m.thumb);
+    return `<div class="hit sq prow" data-go="${esc(personHash(m.kind, m))}"><div class="im"${bg(img(m.thumb, 120, 120))}></div>` +
+      `<div class="lx"><div class="t">${esc(m.tag)}</div><div class="s">${esc(tr(PERSON_LABEL[m.kind] || "Actor"))}</div><div class="src">${esc(S.serverName || "")}</div></div></div>`;
+  }
   known.set(String(m.ratingKey), m);
   const t = m.type, sq = MUSIC.has(t);
   const pic = t === "episode" ? m.grandparentThumb || m.thumb : t === "track" ? m.parentThumb || m.thumb : t === "season" ? m.thumb || m.parentThumb : m.thumb;
@@ -1274,6 +1400,17 @@ async function collectionRows(secKey, uri, typeNum) {
     ...cols.map((c) => ({ l: c.title, do: () => add(`/library/collections/${c.ratingKey}/items`, "PUT", { uri }, c.title) })),
   ];
 }
+// Visible on → where a collection also shows as a row: the library's Recommended tab, your
+// Home, your friends' Home. (The server keeps the three together: all are sent each time.)
+async function visibleRows(m, secKey) {
+  const h = (mc(await api(`/hubs/sections/${secKey}/manage`, { metadataItemId: m.ratingKey })).Hub || [])[0] || {};
+  const now = { promotedToRecommended: Number(h.promotedToRecommended) ? 1 : 0, promotedToOwnHome: Number(h.promotedToOwnHome) ? 1 : 0, promotedToSharedHome: Number(h.promotedToSharedHome) ? 1 : 0 };
+  const flip = async (k) => {
+    const ok = await desktop.tvApiSend("POST", `/hubs/sections/${secKey}/manage`, { metadataItemId: m.ratingKey, ...now, [k]: now[k] ? 0 : 1 }).then(() => true, () => false);
+    toast(ok ? tr("Saved") : tr("Couldn't change this"));
+  };
+  return [["promotedToRecommended", N_("Library")], ["promotedToOwnHome", N_("Home")], ["promotedToSharedHome", N_("Friends' Home")]].map(([k, l]) => ({ l: tr(l), on: !!now[k], do: () => flip(k) }));
+}
 // Delete… of a collection or a playlist: asked first, it can't be taken back.
 async function deleteList(m) {
   const col = m.type === "collection";
@@ -1301,7 +1438,7 @@ function itemMenu(m, { inContinue = false, onOwnPage = false } = {}) {
     const n = PlayQueue.items().length;
     if (n) rows.push({ l: tr("Clear the queue ({n})", { n }), do: () => { PlayQueue.clear(); toast(tr("Queue cleared")); } });
   }
-  const secKey = m.librarySectionID || (grid && location.hash.startsWith(`#/lib/${grid.sec.key}/`) ? grid.sec.key : "");   // (a library's own list doesn't repeat it per title)
+  const secKey = m.librarySectionID || (location.hash.match(/^#\/lib\/(\d+)\//) || [])[1] || "";   // (a library's own list doesn't repeat it per title)
   if (S && S.owned && (m.type === "movie" || m.type === "show") && secKey) rows.push({ l: tr("Add to Collection"), sub: () => collectionRows(secKey, itemUri(m.ratingKey), TYPE_NUM[m.type]) });
   if (video || music || m.type === "collection") rows.push({ l: tr("Add to Playlist"), sub: () => playlistRows(m) });
   if (video) {
@@ -1339,6 +1476,7 @@ function itemMenu(m, { inContinue = false, onOwnPage = false } = {}) {
   if (video && m.type !== "clip") rows.push({ l: tr("Report Issue…"), do: web("report") });
   if (leaf || m.type === "track") rows.push({ l: tr("Get Info"), do: () => showInfo(m) });
   if (!onOwnPage && m.type !== "track") rows.push({ l: tr("Open"), do: () => openItem(m.ratingKey, m.type) });
+  if (m.type === "collection" && S && S.owned && secKey) rows.push({ l: tr("Visible on"), sub: () => visibleRows(m, secKey) });
   if (m.type === "collection" && S && S.owned) rows.push({ sep: true }, { l: tr("Edit…"), do: () => desktop.pcOpenWeb({ kind: "collection", key: m.ratingKey, action: "edit" }) }, { l: tr("Delete…"), do: () => deleteList(m) });
   if (m.type === "playlist") rows.push({ sep: true }, { l: tr("Delete…"), do: () => deleteList(m) });
   if (video) rows.push({ l: tr("More in Plex Web"), do: () => desktop.pcOpenWeb({ kind: "item", key: m.ratingKey }) });
@@ -1521,7 +1659,7 @@ async function route({ keepScroll = false } = {}) {
   hideHits();
   // (the search box keeps its text only on the results page, like Plex's)
   if (!location.hash.startsWith("#/search/") && document.activeElement !== $("search") && $("search").value) { $("search").value = ""; $("searchClear").hidden = true; }
-  const hash = /^#\/(home|lib|item|col|playlists|pl|search)(\/|$)/.test(location.hash) ? location.hash : "#/home";
+  const hash = /^#\/(home|lib|item|person|col|playlists|pl|search)(\/|$)/.test(location.hash) ? location.hash : "#/home";
   if (shown && shown !== hash) scrollAt.set(shown, main.scrollTop);
   const back = keepScroll ? main.scrollTop : scrollAt.get(hash) || 0;
   const parts = hash.slice(2).split("/");
@@ -1535,6 +1673,7 @@ async function route({ keepScroll = false } = {}) {
     let out;
     if (parts[0] === "lib") out = await libraryPage(parts[1], parts[2]);
     else if (parts[0] === "item") out = await itemPage(parts[1]);
+    else if (parts[0] === "person") out = await personPage(parts[1], parts[2], parts[3], decodeURIComponent(parts[4] || ""));
     else if (parts[0] === "col") out = await collectionPage(parts[1]);
     else if (parts[0] === "playlists") out = await playlistsPage();
     else if (parts[0] === "pl") out = await playlistPage(parts[1]);
@@ -1614,13 +1753,6 @@ document.addEventListener("click", (e) => {
   if (stream) { const m = itemOf(stream.dataset.of); if (m && !again) streamMenu(m, stream.dataset.stream, stream); return; }
   const sm0 = t.closest("[data-summore]");
   if (sm0) { const open = sm0.previousElementSibling.classList.toggle("open"); sm0.classList.toggle("open", open); sm0.firstElementChild.textContent = open ? tr("Less") : tr("More"); return; }
-  const person = t.closest("[data-person]");
-  if (person) {
-    // (the library's titles with that person: its Library tab, filtered)
-    const sec = sections.find((x) => String(x.key) === person.dataset.sec);
-    if (sec) { saveLibChoice(sec.key, { type: sec.type, filters: { actor: { v: person.dataset.person, l: person.dataset.name || "" } }, sort: "", adv: null }); go(`#/lib/${sec.key}/all`); }
-    return;
-  }
   const plrm = t.closest("[data-plremove]");
   if (plrm) {
     desktop.tvApiSend("DELETE", `/playlists/${plrm.dataset.pl}/items/${plrm.dataset.plremove}`, {}).then(() => route({ keepScroll: true }), () => toast(tr("Couldn't change this")));

@@ -454,7 +454,9 @@ function init(deps) {
       // …your own star rating of a title; and collections and playlists as Plex's pages change
       // them: add to one, make one (also "smart", from a filtered list), delete one (asked first)
       ["PUT", /^\/:\/rate$/], ["PUT", /^\/library\/collections\/\d+\/items$/], ["POST", /^\/library\/collections$/],
-      ["DELETE", /^\/library\/collections\/\d+$/], ["DELETE", /^\/playlists\/\d+$/]];
+      ["DELETE", /^\/library\/collections\/\d+$/], ["DELETE", /^\/playlists\/\d+$/],
+      // …and where a collection also shows as a row (Visible on: Library, Home, Friends' Home)
+      ["POST", /^\/hubs\/sections\/\d+\/manage$/]];
     const m = ALLOW.some(([mm, re]) => mm === method && re.test(p)) ? method : "GET";
     const build = (s) => {
       const url = new URL(s.uri + p);
@@ -494,7 +496,7 @@ function init(deps) {
   // Plex's online services for TV mode (read only): Live TV channels and Discover.
   const PROVIDERS = /^https:\/\/(epg|discover|metadata)\.provider\.plex\.tv\//;
   ipcMain.handle("tv:provider", async (e, url) => {
-    if (!fromTv(e) || typeof url !== "string" || !PROVIDERS.test(url)) return null;
+    if (!(fromTv(e) || fromPc(e)) || typeof url !== "string" || !PROVIDERS.test(url)) return null;   // (PC mode: a person's biography)
     const s = await getSession();
     return fetchJson(url, s.accountToken, 15000);
   });
@@ -764,6 +766,22 @@ function init(deps) {
     } catch { return false; }
   });
   // Save File, like Plex: the title's file as it is on the server, to where you choose.
+  // Subtitles → Upload…, like Plex's: a subtitle file you pick is sent to the server, which
+  // keeps it next to the video (the same request Plex Web makes: its name and its format).
+  ipcMain.handle("pc:upload-subtitle", async (e, key) => {
+    if (!fromPc(e) || !/^\d+$/.test(String(key))) return "fail";
+    try {
+      const picked = await dialog.showOpenDialog(d.win(), { properties: ["openFile"], filters: [{ name: "Subtitles", extensions: ["srt", "ass", "ssa", "smi", "vtt"] }] });
+      if (picked.canceled || !picked.filePaths[0]) return "cancel";
+      const file = picked.filePaths[0], format = path.extname(file).slice(1).toLowerCase();
+      if (!["srt", "ass", "ssa", "smi", "vtt"].includes(format)) return "fail";
+      if (fs.statSync(file).size > 20 * 1024 * 1024) return "big";
+      const s = await getSession();
+      const q = new URLSearchParams({ title: path.basename(file), format });
+      const res = await net.fetch(`${s.uri}/library/metadata/${key}/subtitles?${q}`, { method: "POST", headers: plexHeaders(s.token), body: fs.readFileSync(file) });
+      return res.ok ? "ok" : "fail";
+    } catch { return "fail"; }
+  });
   ipcMain.handle("pc:save-file", async (e, key) => {
     if (!fromPc(e) || !/^\d+$/.test(String(key))) return false;
     try {

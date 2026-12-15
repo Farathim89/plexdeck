@@ -1010,5 +1010,17 @@
   "Track": "Spår",
   "Tracks": "Spår",
   "Written by": "Manus",
-  "Your rating: {n} of 5": "Ditt betyg: {n} av 5"
+  "Your rating: {n} of 5": "Ditt betyg: {n} av 5",
+  "Actor": "Skådespelare",
+  "Friends' Home": "Vänners hem",
+  "People": "Personer",
+  "Producer": "Producent",
+  "Saved": "Sparat",
+  "Search…": "Sök…",
+  "Subtitles added": "Undertexter tillagda",
+  "Upload…": "Ladda upp…",
+  "Visible on": "Synlig på",
+  "Writer": "Manusförfattare",
+  "That file is too big for a subtitle": "Filen är för stor för en undertext",
+  "Unable to upload subtitle file": "Kunde inte ladda upp undertextfilen"
 }

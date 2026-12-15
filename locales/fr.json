@@ -1010,5 +1010,17 @@
   "Track": "Piste",
   "Tracks": "Pistes",
   "Written by": "Écrit par",
-  "Your rating: {n} of 5": "Votre note : {n} sur 5"
+  "Your rating: {n} of 5": "Votre note : {n} sur 5",
+  "Actor": "Acteur",
+  "Friends' Home": "Accueil des amis",
+  "People": "Personnes",
+  "Producer": "Producteur",
+  "Saved": "Enregistré",
+  "Search…": "Rechercher…",
+  "Subtitles added": "Sous-titres ajoutés",
+  "Upload…": "Importer…",
+  "Visible on": "Visible sur",
+  "Writer": "Scénariste",
+  "That file is too big for a subtitle": "Ce fichier est trop volumineux pour un sous-titre",
+  "Unable to upload subtitle file": "Impossible d'importer le fichier de sous-titres"
 }

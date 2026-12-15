@@ -1010,5 +1010,17 @@
   "Track": "Pista",
   "Tracks": "Pistas",
   "Written by": "Escrita por",
-  "Your rating: {n} of 5": "Tu valoración: {n} de 5"
+  "Your rating: {n} of 5": "Tu valoración: {n} de 5",
+  "Actor": "Actor",
+  "Friends' Home": "Inicio de amigos",
+  "People": "Personas",
+  "Producer": "Productor",
+  "Saved": "Guardado",
+  "Search…": "Buscar…",
+  "Subtitles added": "Subtítulos añadidos",
+  "Upload…": "Subir…",
+  "Visible on": "Visible en",
+  "Writer": "Guionista",
+  "That file is too big for a subtitle": "El archivo es demasiado grande para un subtítulo",
+  "Unable to upload subtitle file": "No se pudo subir el archivo de subtítulos"
 }
