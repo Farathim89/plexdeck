@@ -298,31 +298,36 @@ function seek(command) {
 // Asked without PowerShell (a hidden one at every video looks like an attack to security
 // programs): one of PlexDeck's own pages says which device is Windows' default ("Default - DELL
 // AW2723DF (NVIDIA High Definition Audio)"), and Windows' list of sound devices in the registry
-// says what that one is (reg.exe, read only). About 0.05 s.
+// says what that one is (reg.exe, read only). About 0.1 s.
 const RENDER_KEY = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
 const PKEY_NAME = "{a45c254e-df1c-4efd-8020-67d146a850e0},2", PKEY_IFACE = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6", PKEY_FORM = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0";
-function renderDevices() {
+// (One read per value: all of Windows' sound-device list at once took reg.exe 3 seconds, and
+// the video waited for it — 5.13.4. These four together take about 0.1 s.)
+function regValues(name) {
   return new Promise((resolve) => {
-    execFile("reg", ["query", RENDER_KEY, "/s"], { windowsHide: true, timeout: 5000, maxBuffer: 32 << 20 }, (err, out) => {
-      if (err) return resolve([]);
-      const devs = new Map();
-      let cur = null;
-      for (const line of String(out).split(/\r?\n/)) {
-        if (line.startsWith("HKEY_")) {
-          const m = /\\Render\\(\{[0-9a-f-]+\})(\\Properties)?$/i.exec(line.trim());
-          cur = m ? devs.get(m[1]) || devs.set(m[1], { guid: m[1] }).get(m[1]) : null;
-          continue;
-        }
-        const v = cur && /^\s{4}(.+?)\s{4}(REG_\w+)\s{4}(.*)$/.exec(line);
-        if (!v) continue;
-        if (v[1] === "DeviceState") cur.state = parseInt(v[3], 16) || 0;
-        else if (v[1] === PKEY_NAME) cur.name = v[3].trim();
-        else if (v[1] === PKEY_IFACE) cur.iface = v[3].trim();
-        else if (v[1] === PKEY_FORM) cur.formFactor = parseInt(v[3], 16) || 0;
-      }
-      resolve([...devs.values()].filter((x) => (x.state & 0xf) === 1 && x.name));   // (1: in use, plugged in)
-    });
+    execFile("reg", ["query", RENDER_KEY, "/s", "/v", name], { windowsHide: true, timeout: 5000, maxBuffer: 8 << 20 }, (_err, out) => resolve(String(out || "")));
   });
+}
+async function renderDevices() {
+  const outs = await Promise.all(["DeviceState", PKEY_NAME, PKEY_IFACE, PKEY_FORM].map(regValues));
+  const devs = new Map();
+  for (const out of outs) {
+    let cur = null;
+    for (const line of out.split(/\r?\n/)) {
+      if (line.startsWith("HKEY_")) {
+        const m = /\\Render\\(\{[0-9a-f-]+\})(\\Properties)?$/i.exec(line.trim());
+        cur = m ? devs.get(m[1]) || devs.set(m[1], { guid: m[1] }).get(m[1]) : null;
+        continue;
+      }
+      const v = cur && /^\s{4}(.+?)\s{4}(REG_\w+)\s{4}(.*)$/.exec(line);
+      if (!v) continue;
+      if (v[1] === "DeviceState") cur.state = parseInt(v[3], 16) || 0;
+      else if (v[1] === PKEY_NAME) cur.name = v[3].trim();
+      else if (v[1] === PKEY_IFACE) cur.iface = v[3].trim();
+      else if (v[1] === PKEY_FORM) cur.formFactor = parseInt(v[3], 16) || 0;
+    }
+  }
+  return [...devs.values()].filter((x) => (x.state & 0xf) === 1 && x.name);   // (1: in use, plugged in)
 }
 // Chromium's name for Windows' default output, from any of our own pages that is up.
 const DEFAULT_LABEL_JS = `navigator.mediaDevices.enumerateDevices().then((l) => ((l.find((x) => x.kind === "audiooutput" && x.deviceId === "default") || {}).label || ""))`;
@@ -339,14 +344,24 @@ async function defaultSoundLabel() {
 // (Windows' endpoint form factors: 3 headphones, 5 headset, 6 handset)
 const HEADPHONES = new Set([3, 5, 6]);
 let lastSound = null;   // the device at the last look: { id, name, formFactor, headphones }
+// Which of Windows' devices a page's "Default - Headphones (2- Arctis Nova Pro Omni) (1038:2290)"
+// is. The words before the name are in your language, USB devices get their ids added, and a
+// device Windows has seen twice gets "2- " in front of its second half: so the name is matched
+// at the end, without those. Then by the first half alone, when that leaves no doubt what it is.
+function deviceForLabel(label, devs) {
+  const text = String(label || "").replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "").replace(/\((\d+)- /g, "(");
+  if (!text) return null;
+  const full = (x) => (x.iface ? `${x.name} (${x.iface})` : x.name);
+  const exact = devs.filter((x) => text.endsWith(full(x))).sort((x, y) => full(y).length - full(x).length)[0];
+  if (exact) return exact;
+  const byName = devs.filter((x) => text.includes(`${x.name} (`));
+  const kinds = new Set(byName.map((x) => HEADPHONES.has(Number(x.formFactor) || 0)));
+  return kinds.size === 1 ? byName.sort((x, y) => y.name.length - x.name.length)[0] : null;
+}
 async function soundOutput() {
   try {
     const [label, devs] = await Promise.all([defaultSoundLabel(), renderDevices()]);
-    // "Default - Headphones (2- Arctis Nova Pro Omni) (1038:2290)": the words before the name
-    // are in your language and USB devices get their ids added, so match the name at the end.
-    const text = label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
-    const full = (x) => (x.iface ? `${x.name} (${x.iface})` : x.name);
-    const dev = text && devs.filter((x) => text.endsWith(full(x))).sort((x, y) => full(y).length - full(x).length)[0];
+    const dev = deviceForLabel(label, devs);
     if (!dev) return null;
     const formFactor = Number(dev.formFactor) || 0;
     return (lastSound = { id: `{0.0.0.00000000}.${dev.guid}`, name: dev.name, formFactor, headphones: HEADPHONES.has(formFactor) });
