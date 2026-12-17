@@ -169,6 +169,12 @@ function onLine(line) {
   }
   else if (m.event === "end-file") { plog(`mpv: end of file (${m.reason}${m.file_error ? `: ${m.file_error}` : ""})`); toOsd({ event: "end-file", reason: m.reason }); }
   else if (m.event === "file-loaded") { plog("mpv: file loaded"); toOsd({ event: "file-loaded" }); armSpdifGuard(); }
+  else if (m.event === "start-file") watchSound();
+  else if (m.event === "log-message") {
+    // "Trying stereo spdif-ac3 (16/16 bits) @ 48000hz (exclusive) -> unsupported"
+    const no = m.prefix === "ao/wasapi" && /Trying .*\bspdif-([a-z0-9-]+) .*-> unsupported/.exec(m.text || "");
+    if (no) spdifRefused(no[1]);
+  }
 }
 function connectPipe(tries = 0) {
   const c = net.connect(pipeName);
@@ -201,6 +207,39 @@ let spdifTimer = null;
 let spdifFallback = null;   // { from, to, devs }
 const getProp = async (p) => { const r = await send(["get_property", p]); return r && r.error === "success" ? r.data : null; };
 const audioDevices = async () => JSON.stringify(((await getProp("audio-device-list")) || []).map((x) => x.name));
+// Without passthrough the sound device isn't taken for ourselves, unless the speaker setting asks for it.
+const exclusiveWithoutSpdif = () => !!soundProps({ ...d.config(), passthrough: "off" }, lastSound)["audio-exclusive"];
+// The quick way, for a device that says no outright (a monitor's speakers, with passthrough
+// set up for the receiver): mpv's sound output says which format the device refused. We listen
+// to it while a video starts, and half a second later — no sound device yet — that format comes
+// off the list, so mpv decodes it itself. (Waiting for the guard below took about six seconds
+// at every start of the first video.)
+let soundLogTimer = null, refusedTimer = null;
+function watchSound() {
+  if (!d.config().passthrough || d.config().passthrough === "off") return;
+  send(["request_log_messages", "v"]);
+  clearTimeout(soundLogTimer);
+  soundLogTimer = setTimeout(() => { if (pipe) send(["request_log_messages", "no"]); }, 15000);
+}
+function spdifRefused(codec) {
+  clearTimeout(refusedTimer);
+  refusedTimer = setTimeout(async () => {
+    if (!pipe) return;
+    const [ao, spdif] = await Promise.all([getProp("current-ao"), getProp("audio-spdif")]);
+    if (ao || !spdif) return;   // the sound is out after all (DTS-HD → its DTS core), or passthrough is off already
+    // Dolby Digital is what every passthrough output takes: one that refuses it (a monitor, a
+    // headset) takes none, so passthrough goes off altogether — and the device is shared again.
+    // Otherwise only that format comes off (a TV's ARC without TrueHD; DTS takes DTS-HD with it).
+    const drop = codec === "dts" ? ["dts", "dts-hd"] : [codec];
+    const next = codec === "ac3" ? "" : spdif.split(",").filter((x) => x && !drop.includes(x)).join(",");
+    if (next === spdif) return;
+    plog(`sound: this sound device doesn't take ${codec} passthrough — now ${next || "off"}`);
+    const devs = await audioDevices();
+    spdifFallback = { from: spdifFallback && spdifFallback.devs === devs && spdifFallback.to === spdif ? spdifFallback.from : spdif, to: next, devs };
+    if (!next) await send(["set_property", "audio-exclusive", exclusiveWithoutSpdif()]);
+    await send(["set_property", "audio-spdif", next]);
+  }, 500);
+}
 function armSpdifGuard(delay = 2000, tries = 0) {
   clearTimeout(spdifTimer);
   if (!d.config().passthrough || d.config().passthrough === "off") return;
@@ -220,6 +259,7 @@ function armSpdifGuard(delay = 2000, tries = 0) {
     plog(`sound: passthrough ${spdif} couldn't open the sound device — now ${next || "off"}`);
     const devs = await audioDevices();
     spdifFallback = { from: spdifFallback && spdifFallback.devs === devs && spdifFallback.to === spdif ? spdifFallback.from : spdif, to: next, devs };
+    if (!next) await send(["set_property", "audio-exclusive", exclusiveWithoutSpdif()]);
     await send(["set_property", "audio-spdif", next]);
     if (next) armSpdifGuard();   // still nothing? then without passthrough
   }, delay);
@@ -458,7 +498,7 @@ function open(item) {
   return true;
 }
 function stop() {
-  clearTimeout(spdifTimer);
+  clearTimeout(spdifTimer); clearTimeout(soundLogTimer); clearTimeout(refusedTimer);
   restoreDisplay();
   if (pipe) { try { pipe.write(JSON.stringify({ command: ["quit"] }) + "\n"); } catch {} }
   const p = proc;
@@ -543,6 +583,7 @@ function init(deps) {
         const devs = await audioDevices();
         if (devs !== spdifFallback.devs) spdifFallback = null;   // other sound devices now: try passthrough again
         else if ((await getProp("audio-spdif")) === spdifFallback.from) {
+          if (!spdifFallback.to) await send(["set_property", "audio-exclusive", exclusiveWithoutSpdif()]);
           await send(["set_property", "audio-spdif", spdifFallback.to]);
           plog(`sound: passthrough ${spdifFallback.to || "off"} (it couldn't open this sound device before)`);
         }

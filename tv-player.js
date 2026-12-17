@@ -578,19 +578,27 @@ const Player = (() => {
     $("pBar").classList.toggle("focus", controls && zone === 0);
     $("bPlay").classList.toggle("focus", controls && zone === 0);
     const v = video();
-    $("bPlay").innerHTML = v.paused ? ICONS.play : ICONS.pause;
+    setIcon($("bPlay"), v.paused ? "play" : "pause");
     document.querySelectorAll("#pButtons .pgroup.right .pb").forEach((el) => {
       el.classList.toggle("focus", controls && zone === 1 && TOP[btn] === el.dataset.b);
     });
     drawSkip();
-    $("bChapters").hidden = !(meta && meta.Chapter && meta.Chapter.length);
+    $("bChapters").hidden = buttonOff("chapters");
     document.querySelector('.pb[data-b="quality"]').hidden = mpvMode;
-    $("bMini").hidden = $("bFull").hidden = !(mpvMode && FROM_PC);
+    $("bMini").hidden = buttonOff("mini");
+    $("bFull").hidden = buttonOff("full");
   }
   const ICONS = {
     play: '<svg viewBox="0 0 24 24"><path d="M7 4l14 8-14 8z"/></svg>',
     pause: '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>',
   };
+  // A button's icon, put in only when it changes: a new <svg> under the pointer between the
+  // mouse button going down and up loses the click (the player redraws several times a second).
+  function setIcon(el, name) {
+    if (el.dataset.icon === name) return;
+    el.dataset.icon = name;
+    el.innerHTML = ICONS[name];
+  }
   function togglePause() {
     const v = video();
     if (v.paused) v.play().catch(() => {}); else v.pause();
@@ -646,7 +654,7 @@ const Player = (() => {
     $("pMiniFill").style.width = `${d ? Math.min(100, (position() / d) * 100) : 0}%`;
     const paused = video().paused;
     $("pMini").classList.toggle("paused", paused);
-    document.querySelector("#pMini .mm-play").innerHTML = paused ? ICONS.play : ICONS.pause;
+    setIcon(document.querySelector("#pMini .mm-play"), paused ? "play" : "pause");
   }
   function wireMini() {
     const box = $("pMini");
@@ -958,11 +966,13 @@ const Player = (() => {
     volHideTimer = setTimeout(() => { $("pVol").hidden = true; }, 1500);
   }
   function buttonOff(name) {
-    if (name === "chapters") return !(meta && meta.Chapter && meta.Chapter.length);
+    // (a video started in PC mode has no Chapters and no Mini player button: the user's choice, 5.13.2)
+    if (name === "chapters") return FROM_PC || !(meta && meta.Chapter && meta.Chapter.length);
+    if (name === "mini") return true;
     if (name === "quality") return mpvMode;
     if (name === "next") return !nextEp;
     if (name === "prev") return !(meta && meta.type === "episode");
-    if (name === "mini" || name === "full") return !(mpvMode && FROM_PC);
+    if (name === "full") return !(mpvMode && FROM_PC);
     return false;
   }
 

@@ -122,7 +122,11 @@ const Music = (() => {
     $("mAlbum").textContent = [t.parentTitle, t.parentYear].filter(Boolean).join(" · ");
     $("miniTitle").textContent = t.title;
     $("miniArtist").textContent = t.grandparentTitle || "";
-    $("mPlay").innerHTML = audio.paused ? '<svg viewBox="0 0 24 24"><path d="M7 4l14 8-14 8z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+    const icon = audio.paused ? "play" : "pause";   // (only when it changes: a new icon under the pointer loses a click)
+    if ($("mPlay").dataset.icon !== icon) {
+      $("mPlay").dataset.icon = icon;
+      $("mPlay").innerHTML = audio.paused ? '<svg viewBox="0 0 24 24"><path d="M7 4l14 8-14 8z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
+    }
     $("mQueue").textContent = tr("{n} of {total}", { n: index + 1, total: queue.length });
     const nextT = queue[index + 1];
     $("mNext").textContent = nextT ? tr("Next: {title}", { title: nextT.title }) : "";

@@ -260,6 +260,8 @@ body.who-mode #main { visibility: hidden; }
 .pb[hidden] { display: none; }
 .pb.big { width: 92px; height: 92px; }
 .pb svg { width: 34px; height: 34px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* a click on the icon is a click on its button */
+.pb svg, .pb svg *, #pMini button svg, #pMini button svg * { pointer-events: none; }
 #bPlay svg { width: 40px; height: 40px; fill: currentColor; stroke: none; }
 .pb.focus { box-shadow: inset 0 0 0 3px #fff; background: rgba(255,255,255,.22); }
 .pb.off { opacity: .3; }

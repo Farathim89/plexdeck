@@ -1303,12 +1303,16 @@ function drawMenu(el, items) {
   el.innerHTML = items.map((it, i) => (it.sep ? "<hr>" : it.html != null ? it.html
     : `<button data-i="${i}" class="${it.cls || ""}${it.on ? " on" : ""}">${it.pre || ""}<span>${esc(it.l)}</span>${it.post || ""}${it.sub ? ICON.chev : ""}</button>`)).join("");
 }
+// A menu too tall for the room under where it opens stays there and scrolls (like Plex's): moved
+// up, it lay over its own button, and a second click on that button picked a row instead of
+// closing it. Only with too little room to be of use (a right-click low on the page) it moves up.
 function place(el, x, y, { right = false } = {}) {
   el.hidden = false;
-  el.style.left = "0px"; el.style.top = "0px";
-  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = "0px"; el.style.top = "0px"; el.style.maxHeight = "";
+  const w = el.offsetWidth, h = el.offsetHeight, room = innerHeight - y - 8;
   el.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, right ? x - w : x))}px`;
-  el.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, y))}px`;
+  if (h > room && room >= 220) { el.style.top = `${y}px`; el.style.maxHeight = `${room}px`; }
+  else el.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, y))}px`;
 }
 function openMenu(items, x, y, opt) {
   closeMenus();
