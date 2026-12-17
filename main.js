@@ -18,6 +18,7 @@ const {
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
+const ofs = require("original-fs");   // the real file system: an .asar is a plain file there (the update unpacks one)
 const { DEFAULTS, fromOldConfig } = require("./migrate");
 const i18n = require("./i18n");
 const tr = i18n.t;
@@ -814,8 +815,10 @@ const REPO_URL = "https://github.com/Farathim89/plexdeck";
 // one-click install, like ABS-DA:
 //  - installed: electron-updater downloads the new Setup, installs it quietly on restart;
 //  - portable folder: downloads the new zip into plexdeck-data\update, checks it against
-//    the SHA-256 GitHub publishes, then a small hidden PowerShell waits for PlexDeck to
+//    the SHA-256 GitHub publishes and unpacks it there (unzip.js). On restart the new copy
+//    of PlexDeck's own program (update-apply.js, run as plain Node) waits for PlexDeck to
 //    close, copies the new files over the folder (plexdeck-data stays) and starts it again.
+//    No PowerShell: security programs (Norton) treat a hidden one as an attack.
 // The older single-file portable .exe can't replace itself: it opens the download page.
 // Nothing installs without a click. Automatic checks can be turned off; Help → Check for
 // updates… always works.
@@ -824,7 +827,7 @@ let latestRelease = null;   // { version, url, zip } when GitHub has a newer ver
 const autoUpdateCheck = () => config.updateCheck !== false;
 const folderMode = app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && !!PORTABLE_DIR;
 const canSelfUpdate = app.isPackaged && (!PORTABLE_DIR || folderMode);
-let folderUpdate = null;   // { zip } once the portable update is downloaded and checked
+let folderUpdate = null;   // { src } once the portable update is downloaded, checked and unpacked
 let updateState = "idle";  // "idle" | "downloading" | "ready"
 let updatePercent = 0;
 let updater = null;
@@ -940,7 +943,7 @@ function restartToUpdate() {
     else setImmediate(() => getUpdater().quitAndInstall(true, true));   // quiet install, then start again
   }, 300);
 }
-// The helper didn't start (PowerShell blocked on this PC?): stay open and say so.
+// The helper didn't start (a security program stopped it?): stay open and say so.
 function updateHelperFailed() {
   sendUpdateToTitleBar({ failed: true });
   if (!win || win.isDestroyed()) return;
@@ -996,29 +999,31 @@ async function downloadFolderUpdate() {
   if (!want || sha !== want) { try { fs.unlinkSync(part); } catch {} throw new Error("checksum mismatch"); }
   try { fs.unlinkSync(target); } catch {}
   fs.renameSync(part, target);
-  folderUpdate = { zip: target };
+  // Unpack it here, with our own code, and see that the program is in it
+  // (the zip holds the files directly, or inside one folder).
+  const dir = path.join(updateDir(), "unpacked");
+  await ofs.promises.rm(dir, { recursive: true, force: true });
+  await require("./unzip").unzip(target, dir);
+  const top = ofs.readdirSync(dir, { withFileTypes: true });
+  const src = top.length === 1 && top[0].isDirectory() ? path.join(dir, top[0].name) : dir;
+  if (!ofs.existsSync(path.join(src, path.basename(process.execPath)))) throw new Error("no program in the zip");
+  try { fs.unlinkSync(target); } catch {}
+  folderUpdate = { src };
 }
-// PowerShell that waits for PlexDeck to close, puts the new files over the folder
-// (only the app's own files — plexdeck-data and anything else you keep there stay)
-// and, if asked, starts PlexDeck again the way it was started (hidden stays hidden).
-// While it works, plexdeck-data/update/updating holds its process id: a TV front end (MediaDeck)
-// waits for that file to go before it starts PlexDeck again (a stale one: that process is gone).
-function folderUpdateScript({ zip, tmp, dest, exe, restart, args = [], marker }) {
-  const q = (str) => "'" + String(str).replace(/'/g, "''") + "'";
-  return `$ProgressPreference = 'SilentlyContinue'; $zip = ${q(zip)}; $tmp = ${q(tmp)}; $dest = ${q(dest)}; $exe = ${q(exe)}; $marker = ${q(marker)};` +
-    "Set-Content -LiteralPath $marker -Value $PID -ErrorAction SilentlyContinue; try {" +
-    "for ($i = 0; $i -lt 240; $i++) { if (-not (Get-Process | Where-Object { $_.Path -eq $exe })) { break }; Start-Sleep -Milliseconds 500 };" +
-    "Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue;" +
-    "Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force;" +
-    // the zip holds the files directly, or inside one folder
-    "$src = $tmp; $top = @(Get-ChildItem -LiteralPath $tmp);" +
-    "if ($top.Count -eq 1 -and $top[0].PSIsContainer) { $src = $top[0].FullName };" +
-    "if (Test-Path -LiteralPath (Join-Path $src 'PlexDeck.exe')) { robocopy $src $dest /E /R:30 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null };" +
-    (restart ? `Start-Process -FilePath $exe${args.length ? ` -ArgumentList ${args.map(q).join(",")}` : ""};` : "") +
-    "Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue;" +
-    "Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue" +
-    "} finally { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }";
+// What an update left in plexdeck-data\update (the unpacked copy can't remove itself: the
+// helper ran from it). Not while an update is being fetched, waits, or is going in.
+async function tidyUpdateDir() {
+  if (updateState !== "idle" || folderUpdate || !ofs.existsSync(updateDir())) return;
+  try {
+    const pid = Number(fs.readFileSync(path.join(updateDir(), "updating"), "utf8"));
+    if (pid) { process.kill(pid, 0); return; }   // (throws when that helper is gone)
+  } catch {}
+  try { await ofs.promises.rm(updateDir(), { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 }); } catch {}
 }
+// Start the helper that puts the new files in: the new copy's own program, run as plain
+// Node with update-apply.js (which says what it does). It outlives us. We wait for its sign
+// of life (the marker file with its process id), so we know it runs before we quit —
+// else PlexDeck would close and never come back.
 function runFolderUpdate(restart) {
   if (!folderUpdate) return false;
   // Started again the way it is now: hidden stays hidden, and full screen / TV mode come back
@@ -1026,28 +1031,21 @@ function runFolderUpdate(restart) {
   const args = process.argv.includes("--hidden") ? ["--hidden"] : [];
   if (restart && win && !win.isDestroyed() && win.isFullScreen()) args.push("--fullscreen");
   if (restart && tv.mode() === "tv") args.push("--tv");
-  const script = folderUpdateScript({
-    zip: folderUpdate.zip, tmp: path.join(updateDir(), "unpacked"), dest: exeDir, exe: process.execPath, restart, args,
-    marker: path.join(updateDir(), "updating"),
-  });
-  // The helper is a PowerShell of its own that outlives us, started by a first, short one
-  // (Start-Process, hidden). It used to be started straight from here, "detached": such a
-  // PowerShell has no console, and on newer Windows 11 it ends at once without running anything —
-  // PlexDeck closed and never came back. We wait for the first one (a moment) and then for the
-  // helper's own sign of life (its marker file), so we know it runs before we quit.
-  const enc = (text) => Buffer.from(text, "utf16le").toString("base64");
-  const marker = path.join(updateDir(), "updating");
-  try { fs.unlinkSync(marker); } catch {}
-  const launcher = "Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList " +
-    `'-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','${enc(script)}'`;
+  const marker = path.join(updateDir(), "updating"), jobFile = path.join(updateDir(), "job.json"), script = path.join(updateDir(), "apply.js");
+  const log = dataFile("update-log.txt");
   let started = false;
   try {
-    const r = require("child_process").spawnSync("powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc(launcher)],
-      { stdio: "ignore", windowsHide: true, timeout: 20000 });
-    started = !r.error && r.status === 0;
-    for (let i = 0; started && i < 100 && !fs.existsSync(marker); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
-    started = started && fs.existsSync(marker);
+    try { fs.unlinkSync(marker); } catch {}
+    fs.writeFileSync(script, fs.readFileSync(path.join(__dirname, "update-apply.js")));
+    fs.writeFileSync(log, "");
+    fs.writeFileSync(jobFile, JSON.stringify({ src: folderUpdate.src, dest: exeDir, exe: process.execPath, pid: process.pid, restart, args, marker, log }));
+    const child = require("child_process").spawn(path.join(folderUpdate.src, path.basename(process.execPath)), [script, jobFile],
+      { detached: true, stdio: "ignore", windowsHide: true, cwd: updateDir(), env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } });
+    child.on("error", () => {});
+    if (!child.pid) throw new Error("the helper didn't start");   // (gone, or stopped by a security program)
+    child.unref();
+    for (let i = 0; i < 200 && !fs.existsSync(marker); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+    started = fs.existsSync(marker);
   } catch {}
   if (started) folderUpdate = null;
   return started;
@@ -1137,8 +1135,8 @@ function startUpdateChecks() {
     config = { ...config, updatedFrom: null };
     writeJson(dataFile("config.json"), config);
     if (Notification.isSupported()) new Notification({ title: "PlexDeck", body: tr("Updated to {version} (from {from}).", { version: app.getVersion(), from }), icon: ICON }).show();
-    try { fs.rmSync(updateDir(), { recursive: true, force: true }); } catch {}
   }
+  if (folderMode) setTimeout(tidyUpdateDir, 5000);
   setTimeout(() => { if (autoUpdateCheck()) checkForUpdates(false); }, 10000);
   setInterval(() => { if (autoUpdateCheck()) checkForUpdates(false); }, 12 * 60 * 60 * 1000);
 }

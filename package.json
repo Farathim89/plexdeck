@@ -61,6 +61,8 @@
       "tv.css",
       "tv.html",
       "tv.js",
+      "unzip.js",
+      "update-apply.js",
       "vendor/hls.LICENSE",
       "vendor/hls.min.js",
       "!locales/template.json"
