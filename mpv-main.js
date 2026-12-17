@@ -431,10 +431,8 @@ function refit() {
   }
   place();
 }
-// The settings that read or switch the screen through Windows (refresh.js, a hidden PowerShell).
-// With none of them on, a video starts without any PowerShell.
-const screenSettings = (c) => !!(c.videoNativeRes || c.autoHdr || c.matchRefresh || c.rtxHdr);
-// The screen the player is on, as Electron knows it: { w, h, hz, hdr } (for the line under the title).
+// The screen the player is on, as Electron knows it: { w, h, hz, hdr } (for the line under the
+// title, when Windows' own answer — refresh.js — can't be had).
 function screenByElectron() {
   try {
     const win = d.win();
@@ -448,7 +446,7 @@ async function prepareDisplay() {
   if (!lastVideo || mini || !proc || !win.isFullScreen()) return 0;
   if (!c.videoNativeRes && !c.autoHdr && !c.matchRefresh) return 0;
   const s = await (screenLook || (screenLook = Promise.resolve(restoring).then(() => refresh.look(hwndOf(win)))));
-  plog(s ? `screen: ${s.dev} ${s.w}x${s.h} ${s.hz} Hz, HDR ${s.hdr === 1 ? "on" : s.hdr === 0 ? "off" : "not possible"}` : "screen: couldn't read it");
+  plog(s ? `screen: ${s.dev} ${s.w}x${s.h} ${s.hz} Hz, HDR ${s.hdr === 1 ? "on" : s.hdr === 0 ? "off" : "not possible"}` : `screen: couldn't read it${refresh.problem() ? ` (${refresh.problem()})` : ""}`);
   if (!s || !proc) return 0;
   if (lastVideo.fps && c.matchRefresh) rateDone = true;
   const before = { w: s.w, h: s.h };
@@ -524,8 +522,7 @@ function open(item) {
   // which screen, and how it is now — ready by the time the video's details are in
   const win = d.win();
   // (after the last video's screen is put back — else it reads HDR still on and doesn't switch)
-  // (only with a screen setting that needs it: the look is a hidden PowerShell, see refresh.js)
-  screenLook = win.isFullScreen() && screenSettings(d.config()) ? Promise.resolve(restoring).then(() => refresh.look(hwndOf(win))) : null;
+  screenLook = win.isFullScreen() ? Promise.resolve(restoring).then(() => refresh.look(hwndOf(win))) : null;
   plog(`open: ${origin} mode, item ${item.key}, ${d.win().isFullScreen() ? "full screen" : "in a window"}`);
   const child = proc = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
   // Only if it's still the current mpv: the previous one closes a moment after the next one
@@ -640,8 +637,7 @@ function init(deps) {
   // The screen the player is on, for the info under the title: { w, h, hz, hdr }
   ipcMain.handle("native:screen", async (e) => {
     if (!fromOsd(e)) return null;
-    // Windows' own answer if a screen setting had it asked; else what Electron knows (no PowerShell).
-    if (!screenLook && !screenSettings(d.config())) return screenByElectron();
+    // Windows' own answer; what Electron knows if that can't be had.
     const s = await (screenLook || (screenLook = refresh.look(hwndOf(d.win())))).catch(() => null);
     return s ? { w: s.w, h: s.h, hz: s.hz, hdr: s.hdr } : screenByElectron();
   });

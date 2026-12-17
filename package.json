@@ -114,7 +114,8 @@
     ]
   },
   "dependencies": {
-    "electron-updater": "^6.8.9"
+    "electron-updater": "^6.8.9",
+    "koffi": "3.5.1"
   },
   "license": "GPL-3.0-or-later",
   "homepage": "https://github.com/Farathim89/plexdeck",
