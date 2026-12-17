@@ -9,8 +9,8 @@
 // same as the built-in player. We talk to mpv over its JSON control pipe.
 // ===========================================================================
 
-const { BrowserWindow, ipcMain, app, screen, session } = require("electron");
-const { spawn } = require("child_process");
+const { BrowserWindow, ipcMain, app, screen, session, webContents } = require("electron");
+const { spawn, execFile } = require("child_process");
 const net = require("net");
 const path = require("path");
 const fs = require("fs");
@@ -295,46 +295,62 @@ function seek(command) {
 // mode) are for a receiver or speakers. Headphones and headsets stayed silent with them — also
 // virtual ones like SteelSeries Sonar, which pass the sound on to a headset with their own
 // surround: those get the sound the normal way, decoded by mpv and mixed by Windows.
-// Windows' audio API through PowerShell (no extra files); about 0.35 s.
-const SOUND_PS = `
-Add-Type @"
-using System; using System.Runtime.InteropServices;
-[ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDeviceEnumerator { int EnumAudioEndpoints(int flow, int mask, out IntPtr list); int GetDefaultAudioEndpoint(int flow, int role, out IMMDevice dev); }
-[ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-interface IMMDevice { int Activate(ref Guid iid, int ctx, IntPtr p, out IntPtr i); int OpenPropertyStore(int access, out IntPtr store); int GetId([MarshalAs(UnmanagedType.LPWStr)] out string id); }
-[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] class PPMMDeviceEnumerator {}
-public static class PPSound {
-  public static string Default() {
-    var e = (IMMDeviceEnumerator)new PPMMDeviceEnumerator(); IMMDevice d; string id;
-    if (e.GetDefaultAudioEndpoint(0, 1, out d) != 0 || d.GetId(out id) != 0) return "";
-    return id;
-  }
+// Asked without PowerShell (a hidden one at every video looks like an attack to security
+// programs): one of PlexDeck's own pages says which device is Windows' default ("Default - DELL
+// AW2723DF (NVIDIA High Definition Audio)"), and Windows' list of sound devices in the registry
+// says what that one is (reg.exe, read only). About 0.05 s.
+const RENDER_KEY = "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio\\Render";
+const PKEY_NAME = "{a45c254e-df1c-4efd-8020-67d146a850e0},2", PKEY_IFACE = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6", PKEY_FORM = "{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0";
+function renderDevices() {
+  return new Promise((resolve) => {
+    execFile("reg", ["query", RENDER_KEY, "/s"], { windowsHide: true, timeout: 5000, maxBuffer: 32 << 20 }, (err, out) => {
+      if (err) return resolve([]);
+      const devs = new Map();
+      let cur = null;
+      for (const line of String(out).split(/\r?\n/)) {
+        if (line.startsWith("HKEY_")) {
+          const m = /\\Render\\(\{[0-9a-f-]+\})(\\Properties)?$/i.exec(line.trim());
+          cur = m ? devs.get(m[1]) || devs.set(m[1], { guid: m[1] }).get(m[1]) : null;
+          continue;
+        }
+        const v = cur && /^\s{4}(.+?)\s{4}(REG_\w+)\s{4}(.*)$/.exec(line);
+        if (!v) continue;
+        if (v[1] === "DeviceState") cur.state = parseInt(v[3], 16) || 0;
+        else if (v[1] === PKEY_NAME) cur.name = v[3].trim();
+        else if (v[1] === PKEY_IFACE) cur.iface = v[3].trim();
+        else if (v[1] === PKEY_FORM) cur.formFactor = parseInt(v[3], 16) || 0;
+      }
+      resolve([...devs.values()].filter((x) => (x.state & 0xf) === 1 && x.name));   // (1: in use, plugged in)
+    });
+  });
 }
-"@
-$id = [PPSound]::Default()
-$g = if ($id -match '[.]([{][0-9a-fA-F-]+[}])$') { $Matches[1] } else { '' }
-$p = if ($g) { Get-ItemProperty ('HKLM:/SOFTWARE/Microsoft/Windows/CurrentVersion/MMDevices/Audio/Render/' + $g + '/Properties') -ErrorAction SilentlyContinue }
-[pscustomobject]@{ id = $id; name = [string]$p.'{a45c254e-df1c-4efd-8020-67d146a850e0},2'; formFactor = [int]$p.'{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},0' } | ConvertTo-Json -Compress
-`;
+// Chromium's name for Windows' default output, from any of our own pages that is up.
+const DEFAULT_LABEL_JS = `navigator.mediaDevices.enumerateDevices().then((l) => ((l.find((x) => x.kind === "audiooutput" && x.deviceId === "default") || {}).label || ""))`;
+async function defaultSoundLabel() {
+  for (const c of webContents.getAllWebContents()) {
+    try {
+      if (c.isDestroyed() || c.isLoading() || !c.getURL().startsWith("file:")) continue;
+      const label = await Promise.race([c.executeJavaScript(DEFAULT_LABEL_JS, true), new Promise((r) => setTimeout(() => r(""), 1500))]);
+      if (label) return String(label);
+    } catch {}
+  }
+  return "";
+}
 // (Windows' endpoint form factors: 3 headphones, 5 headset, 6 handset)
 const HEADPHONES = new Set([3, 5, 6]);
 let lastSound = null;   // the device at the last look: { id, name, formFactor, headphones }
-function soundOutput() {
-  return new Promise((resolve) => {
-    let out = "";
-    const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", SOUND_PS], { windowsHide: true });
-    const t = setTimeout(() => { try { p.kill(); } catch {} }, 5000);
-    p.stdout.on("data", (b) => { out += b; });
-    p.on("error", () => { clearTimeout(t); resolve(null); });
-    p.on("close", () => {
-      clearTimeout(t);
-      let s = null;
-      try { s = JSON.parse(out.trim()); } catch {}
-      if (!s || !s.id) return resolve(null);
-      resolve(lastSound = { id: s.id, name: s.name || "", formFactor: Number(s.formFactor) || 0, headphones: HEADPHONES.has(Number(s.formFactor)) });
-    });
-  });
+async function soundOutput() {
+  try {
+    const [label, devs] = await Promise.all([defaultSoundLabel(), renderDevices()]);
+    // "Default - Headphones (2- Arctis Nova Pro Omni) (1038:2290)": the words before the name
+    // are in your language and USB devices get their ids added, so match the name at the end.
+    const text = label.replace(/ \([0-9a-f]{4}:[0-9a-f]{4}\)$/i, "");
+    const full = (x) => (x.iface ? `${x.name} (${x.iface})` : x.name);
+    const dev = text && devs.filter((x) => text.endsWith(full(x))).sort((x, y) => full(y).length - full(x).length)[0];
+    if (!dev) return null;
+    const formFactor = Number(dev.formFactor) || 0;
+    return (lastSound = { id: `{0.0.0.00000000}.${dev.guid}`, name: dev.name, formFactor, headphones: HEADPHONES.has(formFactor) });
+  } catch { return null; }
 }
 // mpv's sound options for your settings on that device.
 function soundProps(c, out) {
@@ -399,6 +415,18 @@ function refit() {
     if (w.x !== b.x || w.y !== b.y || w.width !== b.width || w.height !== b.height) win.setBounds(b);
   }
   place();
+}
+// The settings that read or switch the screen through Windows (refresh.js, a hidden PowerShell).
+// With none of them on, a video starts without any PowerShell.
+const screenSettings = (c) => !!(c.videoNativeRes || c.autoHdr || c.matchRefresh || c.rtxHdr);
+// The screen the player is on, as Electron knows it: { w, h, hz, hdr } (for the line under the title).
+function screenByElectron() {
+  try {
+    const win = d.win();
+    const s = screen.getDisplayMatching((alive(host) ? host : win).getBounds());
+    const hdr = /transfer:\s*(PQ|HLG|SMPTE|ST2084|SCRGB|HDR)/i.test(String(s.colorSpace || "")) ? 1 : 0;
+    return { w: Math.round(s.size.width * s.scaleFactor), h: Math.round(s.size.height * s.scaleFactor), hz: Math.round(s.displayFrequency) || 0, hdr };
+  } catch { return null; }
 }
 async function prepareDisplay() {
   const c = d.config(), win = d.win();
@@ -481,7 +509,8 @@ function open(item) {
   // which screen, and how it is now — ready by the time the video's details are in
   const win = d.win();
   // (after the last video's screen is put back — else it reads HDR still on and doesn't switch)
-  screenLook = win.isFullScreen() ? Promise.resolve(restoring).then(() => refresh.look(hwndOf(win))) : null;
+  // (only with a screen setting that needs it: the look is a hidden PowerShell, see refresh.js)
+  screenLook = win.isFullScreen() && screenSettings(d.config()) ? Promise.resolve(restoring).then(() => refresh.look(hwndOf(win))) : null;
   plog(`open: ${origin} mode, item ${item.key}, ${d.win().isFullScreen() ? "full screen" : "in a window"}`);
   const child = proc = spawn(exe, args, { windowsHide: true, stdio: "ignore" });
   // Only if it's still the current mpv: the previous one closes a moment after the next one
@@ -596,8 +625,10 @@ function init(deps) {
   // The screen the player is on, for the info under the title: { w, h, hz, hdr }
   ipcMain.handle("native:screen", async (e) => {
     if (!fromOsd(e)) return null;
+    // Windows' own answer if a screen setting had it asked; else what Electron knows (no PowerShell).
+    if (!screenLook && !screenSettings(d.config())) return screenByElectron();
     const s = await (screenLook || (screenLook = refresh.look(hwndOf(d.win())))).catch(() => null);
-    return s ? { w: s.w, h: s.h, hz: s.hz, hdr: s.hdr } : null;
+    return s ? { w: s.w, h: s.h, hz: s.hz, hdr: s.hdr } : screenByElectron();
   });
   ipcMain.on("native:fps", async (e, fps) => {
     if (!fromOsd(e) || !(fps > 10 && fps < 130)) return;

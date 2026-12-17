@@ -966,9 +966,8 @@ const Player = (() => {
     volHideTimer = setTimeout(() => { $("pVol").hidden = true; }, 1500);
   }
   function buttonOff(name) {
-    // (a video started in PC mode has no Chapters and no Mini player button: the user's choice, 5.13.2)
-    if (name === "chapters") return FROM_PC || !(meta && meta.Chapter && meta.Chapter.length);
-    if (name === "mini") return true;
+    // (no Chapters and no Mini player button, in PC and TV mode: the user's choice, 5.13.3 / 5.13.4)
+    if (name === "chapters" || name === "mini") return true;
     if (name === "quality") return mpvMode;
     if (name === "next") return !nextEp;
     if (name === "prev") return !(meta && meta.type === "episode");
