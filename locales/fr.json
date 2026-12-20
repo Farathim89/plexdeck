@@ -1022,5 +1022,7 @@
   "Visible on": "Visible sur",
   "Writer": "Scénariste",
   "That file is too big for a subtitle": "Ce fichier est trop volumineux pour un sous-titre",
-  "Unable to upload subtitle file": "Impossible d'importer le fichier de sous-titres"
+  "Unable to upload subtitle file": "Impossible d'importer le fichier de sous-titres",
+  "Your Plex server stopped this video": "Votre serveur Plex a arrêté cette vidéo",
+  "Your Plex server stopped the music": "Votre serveur Plex a arrêté la musique"
 }

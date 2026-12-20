@@ -65,7 +65,14 @@ const Music = (() => {
     const t = cur();
     if (!t) return;
     ctx.api("/:/timeline", { ratingKey: t.ratingKey, key: `/library/metadata/${t.ratingKey}`, state,
-      time: Math.round(audio.currentTime * 1000), duration: t.duration || Math.round((audio.duration || 0) * 1000) }).catch(() => {});
+      time: Math.round(audio.currentTime * 1000), duration: t.duration || Math.round((audio.duration || 0) * 1000) })
+      .then((r) => {
+        // Your server ended it (paused for too long, or its owner pressed Stop): see tv-player.js
+        const mc = (r && r.MediaContainer) || r || {};
+        if (state === "stopped" || !mc.terminationCode || cur() !== t) return;
+        stop();
+        if (ctx.notice) ctx.notice({ title: tr("Your Plex server stopped the music"), detail: String(mc.terminationText || "").trim().slice(0, 300) });
+      }).catch(() => {});
   }
 
   function playQueue(tracks, start = 0, { shuffle = false } = {}) {

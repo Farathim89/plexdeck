@@ -1022,5 +1022,7 @@
   "Visible on": "Synlig på",
   "Writer": "Manusförfattare",
   "That file is too big for a subtitle": "Filen är för stor för en undertext",
-  "Unable to upload subtitle file": "Kunde inte ladda upp undertextfilen"
+  "Unable to upload subtitle file": "Kunde inte ladda upp undertextfilen",
+  "Your Plex server stopped this video": "Din Plex-server stoppade den här videon",
+  "Your Plex server stopped the music": "Din Plex-server stoppade musiken"
 }

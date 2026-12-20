@@ -1022,5 +1022,7 @@
   "Visible on": "Sichtbar auf",
   "Writer": "Drehbuchautor",
   "That file is too big for a subtitle": "Die Datei ist für einen Untertitel zu groß",
-  "Unable to upload subtitle file": "Untertiteldatei konnte nicht hochgeladen werden"
+  "Unable to upload subtitle file": "Untertiteldatei konnte nicht hochgeladen werden",
+  "Your Plex server stopped this video": "Dein Plex-Server hat dieses Video gestoppt",
+  "Your Plex server stopped the music": "Dein Plex-Server hat die Musik gestoppt"
 }

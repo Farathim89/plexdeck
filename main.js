@@ -1558,6 +1558,13 @@ app.whenReady().then(() => {
       const v = tv.view();
       if (v) { v.webContents.send("tv:refresh"); v.webContents.focus(); }
     },
+    // Something to know after the player closed (your server stopped the video): on TV mode's
+    // own page (a controller can answer it there), else as one of PlexDeck's cards.
+    notice: (n, inTv) => {
+      const v = tv.view();
+      if (inTv && v) v.webContents.send("tv:notice", n);
+      else appDialog.show({ icon: "info", title: n.title, detail: n.detail, buttons: [{ id: "ok", label: tr("OK"), primary: true }], cancel: "ok" });
+    },
   });
 });
 

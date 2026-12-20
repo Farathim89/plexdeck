@@ -406,15 +406,27 @@ const Player = (() => {
   function timeline(state) {
     if (!meta) return;
     const t = Math.round(position() * 1000);
+    const mine = session;
     ctx.api("/:/timeline", {
       ratingKey: meta.ratingKey, key: `/library/metadata/${meta.ratingKey}`, state,
       time: t, duration: meta.duration || Math.round(duration() * 1000), playbackTime: t,
       "X-Plex-Session-Identifier": session || "",
-    }).catch(() => {});
+    }).then((r) => { if (state !== "stopped" && mine === session) serverEnded(r); }).catch(() => {});
     if (!scrobbled && duration() && position() / duration() > 0.9) {
       scrobbled = true;
       ctx.api("/:/scrobble", { key: meta.ratingKey, identifier: "com.plexapp.plugins.library" }).catch(() => {});
     }
+  }
+
+  // Your server ended this playback: its setting "Terminate Sessions Paused for Longer Than"
+  // (Settings → Network), or its owner pressing Stop on the dashboard. The server only says so
+  // in its answer to our progress report — the file itself would play on — so, like Plex's own
+  // apps, the player closes and shows the server's reason.
+  function serverEnded(r) {
+    const mc = (r && r.MediaContainer) || r || {};
+    if (!active || !mc.terminationCode) return;
+    const detail = String(mc.terminationText || "").trim().slice(0, 300);
+    close(true, `the server ended it (${mc.terminationCode}${detail ? `: ${detail}` : ""})`, { title: tr("Your Plex server stopped this video"), detail });
   }
 
   // ---- open / close ---------------------------------------------------------------------
@@ -503,7 +515,8 @@ const Player = (() => {
   }
   let prevEp = null, mediaIdx = 0;
   // why: what closed it, for the player log ("Back: key Escape", "the back arrow", "the video ended"…)
-  function close(changed = true, why = "") {
+  // notice: { title, detail } to show on the page you land on (the server ended it)
+  function close(changed = true, why = "", notice = null) {
     if (!active) return;
     PlayQueue.endShuffle();
     timeline("stopped");
@@ -513,7 +526,7 @@ const Player = (() => {
     const old = session; session = null;
     if (mpvMode) {
       // The native player lives in its own layer: closing it takes us back to TV mode.
-      window.ppDesktop.nativeClose(changed, why);
+      window.ppDesktop.nativeClose(changed, why, notice);
       return;
     }
     if (hls) { hls.destroy(); hls = null; }
@@ -524,6 +537,7 @@ const Player = (() => {
     menu = null; controls = false;
     document.body.classList.remove("playing");
     ctx.onClose(changed);
+    if (notice && ctx.notice) ctx.notice(notice);
   }
   function playNext() {
     if (!nextEp) return close(true, "next: no next episode");

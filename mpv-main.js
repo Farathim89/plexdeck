@@ -719,14 +719,19 @@ function init(deps) {
     place();
   });
   // Our controls closed the player: back to TV mode.
-  ipcMain.on("native:close", (e, changed, why) => {
+  // notice: { title, detail } for the page you land on (your server ended the playback)
+  ipcMain.on("native:close", (e, changed, why, notice) => {
     if (!fromOsd(e)) return;
+    const from = origin;
     const f = BrowserWindow.getFocusedWindow();
     plog(`close: from the controls${why ? ` — ${why}` : ""} (in front: ${f === osd ? "the player" : f === d.win() ? "PlexDeck's window" : f ? "another PlexDeck window" : "another program"})`);
     stop();
     if (origin === "pc") { const wc = d.plexContents(); wc.focus(); wc.send("plex:native-closed"); }
     else if (origin === "app") d.appClosed(!!changed);
     else d.onClosed(!!changed);
+    if (notice && typeof notice.title === "string" && notice.title) {
+      d.notice({ title: notice.title.slice(0, 120), detail: String(notice.detail || "").slice(0, 300) }, from !== "pc" && from !== "app");
+    }
   });
   // The controls couldn't play it with mpv: let TV mode use the built-in player.
   ipcMain.on("native:fallback", (e, item) => {

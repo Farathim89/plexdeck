@@ -135,7 +135,7 @@ if (location.protocol === "file:") {
     nativeCmd: (command) => ipcRenderer.invoke("native:cmd", command),
     onNative: (cb) => ipcRenderer.on("native:event", (_e, m) => cb(m)),
     onNativeItem: (cb) => ipcRenderer.on("native:item", (_e, item) => cb(item)),
-    nativeClose: (changed, why) => ipcRenderer.send("native:close", changed, String(why || "").slice(0, 160)),
+    nativeClose: (changed, why, notice) => ipcRenderer.send("native:close", changed, String(why || "").slice(0, 160), notice || null),
     nativeFallback: (item) => ipcRenderer.send("native:fallback", item),
     nativeFps: (fps) => ipcRenderer.send("native:fps", fps),
     nativePrepare: (v) => ipcRenderer.invoke("native:prepare", v),
@@ -169,7 +169,7 @@ if (location.protocol === "file:") {
       if (["pc:refresh", "pc:go", "pc:nav", "pc:shown", "pc:hidden", "pc:player-closed", "pc:play-failed"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
     onTv: (name, cb) => {
-      if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update", "tv:signed-in"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
+      if (["tv:shown", "tv:refresh", "tv:overlay", "tv:prefs", "tv:update", "tv:signed-in", "tv:notice"].includes(name)) ipcRenderer.on(name, (_e, v) => cb(v));
     },
   });
 } else if (/^https?:$/.test(location.protocol) && window.top === window) {

@@ -385,7 +385,14 @@ const Music = (() => {
     const t = cur();
     if (!t) return;
     api("/:/timeline", { ratingKey: t.ratingKey, key: `/library/metadata/${t.ratingKey}`, state,
-      time: Math.round(audio.currentTime * 1000), duration: t.duration || Math.round((audio.duration || 0) * 1000) }).catch(() => {});
+      time: Math.round(audio.currentTime * 1000), duration: t.duration || Math.round((audio.duration || 0) * 1000) })
+      .then((r) => {
+        // Your server ended it (paused for too long, or its owner pressed Stop): see tv-player.js
+        const mc = (r && r.MediaContainer) || r || {};
+        if (state === "stopped" || !mc.terminationCode || cur() !== t) return;
+        stop();
+        noticeBox(tr("Your Plex server stopped the music"), String(mc.terminationText || "").trim().slice(0, 300));
+      }).catch(() => {});
   }
   function play(tracks, start = 0, { shuffle = false } = {}) {
     queue = tracks.filter((t) => t && t.type === "track");
@@ -1526,6 +1533,13 @@ function confirmBox(title, detail, ok) {
   $("info").innerHTML = `<div class="box ask"><div class="bh"><span>${esc(title)}</span></div><div class="bb">${esc(detail)}</div>` +
     `<div class="bf"><button class="btn" data-closeinfo="1">${esc(tr("Cancel"))}</button><button class="btn primary" data-yes="1">${esc(ok)}</button></div></div>`;
   return new Promise((resolve) => { answer = resolve; });
+}
+// Something you have to know before going on: stays until OK.
+function noticeBox(title, detail) {
+  closeInfo();
+  $("info").hidden = false;
+  $("info").innerHTML = `<div class="box ask"><div class="bh"><span>${esc(title)}</span></div>${detail ? `<div class="bb">${esc(detail)}</div>` : ""}` +
+    `<div class="bf"><button class="btn primary" data-closeinfo="1">${esc(tr("OK"))}</button></div></div>`;
 }
 function showShortcuts() {
   const rows = [["/  ·  Ctrl+F", tr("Search")], ["Backspace  ·  Alt+←", tr("Back")], ["Alt+→", tr("Forward")], ["Home  ·  End", tr("Top / bottom of the page")],

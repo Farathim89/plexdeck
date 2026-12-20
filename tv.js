@@ -3244,6 +3244,12 @@ desktop.onTv("tv:refresh", () => {
   // would still show the old spot). Pages further back reload when you return to them.
   afterPlayback();
 });
+// Something you have to know before going on (your server stopped the video): stays until OK.
+function showNotice(n) {
+  if (!n || !n.title) return;
+  showError(n.detail ? `${n.title}: ${n.detail}` : n.title, tr("OK"), () => {});
+}
+desktop.onTv("tv:notice", showNotice);
 let afterPlayTimer = null;
 function afterPlayback() {
   watchedChanged();
@@ -3418,11 +3424,12 @@ async function start(force = false, { picked = false } = {}) {
     S = s;
     Link.close();
     AppUpdate.refresh();
-    Music.init({ S, api, img, prefs: () => lastPrefs, onChange: rebuildMenu });
+    Music.init({ S, api, img, prefs: () => lastPrefs, onChange: rebuildMenu, notice: showNotice });
     Player.init({
       S, api, put: (p, q) => desktop.tvApiPut(p, q), prefs: () => lastPrefs,
       // Back from the player: progress changed, so reload the page you're on.
       onClose: () => afterPlayback(),   // same as after the native player (see tv:refresh)
+      notice: showNotice,
       // Couldn't play it here: hand it to Plex's own player instead.
       fallback: (it) => desktop.tvPlay({ ratingKey: it.ratingKey, resume: true }),
     });
