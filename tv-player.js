@@ -418,6 +418,34 @@ const Player = (() => {
     }
   }
 
+  // The last minute before that: your server's limit for a paused video is known (its owner can
+  // read the setting; a friend on a shared server can't, and gets no countdown), so the paused
+  // player says when it ends. Pressing Play starts the server's clock again.
+  let pauseLimit = 0;     // minutes (0: no limit, or not ours to read)
+  let pausedAt = 0, pauseTick = null;
+  function readPauseLimit() {
+    pauseLimit = 0;
+    if (!ctx.S || !ctx.S.owned) return;
+    ctx.api("/:/prefs").then((r) => {
+      const s = ((r && r.MediaContainer && r.MediaContainer.Setting) || []).find((x) => x.id === "MinutesAllowedPaused");
+      pauseLimit = s ? Math.max(0, Number(s.value) || 0) : 0;
+    }).catch(() => {});
+  }
+  function drawPauseEnd() {
+    const el = $("pPauseEnd");
+    const left = pauseLimit * 60 - (Date.now() - pausedAt) / 1000;
+    if (!active || !pauseLimit || !pausedAt || mini || left > 60) { el.hidden = true; return; }
+    el.textContent = left > 0 ? tr("Your Plex server stops this video in {time}. Press Play to keep watching.", { time: fmt(Math.ceil(left)) })
+      : tr("Your Plex server is stopping this video…");
+    el.hidden = false;
+  }
+  function pauseWatch(paused) {
+    clearInterval(pauseTick); pauseTick = null;
+    pausedAt = paused && active ? Date.now() : 0;
+    if (pausedAt) pauseTick = setInterval(drawPauseEnd, 1000);
+    drawPauseEnd();
+  }
+
   // Your server ended this playback: its setting "Terminate Sessions Paused for Longer Than"
   // (Settings → Network), or its owner pressing Stop on the dashboard. The server only says so
   // in its answer to our progress report — the file itself would play on — so, like Plex's own
@@ -440,6 +468,7 @@ const Player = (() => {
     fileLoaded = false;
     if (mpvMode && mpvV && active) { mpvV.cmd(["stop"]).catch(() => {}); mpvV.reset(); }
     active = true;
+    pauseWatch(false); readPauseLimit();
     $("player").hidden = false;
     $("pSpinner").hidden = false;
     document.body.classList.add("playing");
@@ -521,6 +550,7 @@ const Player = (() => {
     PlayQueue.endShuffle();
     timeline("stopped");
     active = false;
+    pauseWatch(false);
     clearInterval(tlTimer); clearTimeout(hideTimer); clearTimeout(upNextTimer);
     endJump();
     const old = session; session = null;
@@ -1011,8 +1041,8 @@ const Player = (() => {
       timeline("playing");
     });
     v.addEventListener("waiting", () => { $("pSpinner").hidden = false; });
-    v.addEventListener("pause", () => { draw(); drawMini(); if (!mini) showControls(false); });
-    v.addEventListener("playing", drawMini);
+    v.addEventListener("pause", () => { draw(); drawMini(); if (!mini) showControls(false); pauseWatch(true); });
+    v.addEventListener("playing", () => { drawMini(); pauseWatch(false); });
     v.addEventListener("timeupdate", () => { if (controls) draw(); drawMini(); markerCheck(); });
     v.addEventListener("ended", () => {
       if (mpvMode && !fileLoaded) return;   // an old file's end while the next one loads

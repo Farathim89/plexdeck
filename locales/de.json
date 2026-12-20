@@ -1024,5 +1024,7 @@
   "That file is too big for a subtitle": "Die Datei ist für einen Untertitel zu groß",
   "Unable to upload subtitle file": "Untertiteldatei konnte nicht hochgeladen werden",
   "Your Plex server stopped this video": "Dein Plex-Server hat dieses Video gestoppt",
-  "Your Plex server stopped the music": "Dein Plex-Server hat die Musik gestoppt"
+  "Your Plex server stopped the music": "Dein Plex-Server hat die Musik gestoppt",
+  "Your Plex server stops this video in {time}. Press Play to keep watching.": "Dein Plex-Server stoppt dieses Video in {time}. Drücke Wiedergabe, um weiterzuschauen.",
+  "Your Plex server is stopping this video…": "Dein Plex-Server stoppt dieses Video…"
 }
